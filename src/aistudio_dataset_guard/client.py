@@ -447,6 +447,51 @@ def list_repo_file_entries(
     return result
 
 
+def list_repo_tree_index(
+    repo_id: str,
+    token: str,
+    path: str = "",
+    *,
+    branch: str = config.DEFAULT_BRANCH,
+    base_url: str | None = None,
+) -> dict[str, dict[str, Any]] | None:
+    """Return a recursive path index, or None when the root is not a directory listing."""
+
+    root_info = get_contents(repo_id, path, token, branch=branch, base_url=base_url)
+    if not isinstance(root_info, list):
+        return None
+    result: dict[str, dict[str, Any]] = {}
+    visited_dirs: set[str] = set()
+
+    def _visit(dir_path: str, items: list[dict[str, Any]]) -> None:
+        current_dir = paths.normalize_repo_path(dir_path) if dir_path else ""
+        if current_dir in visited_dirs:
+            return
+        visited_dirs.add(current_dir)
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            item_path = paths.normalize_repo_path(item.get("path") or item.get("name") or "")
+            if not item_path:
+                continue
+            result[item_path] = {
+                "path": item_path,
+                "sha": item.get("sha"),
+                "size": item.get("size"),
+                "is_lfs": item.get("is_lfs"),
+                "type": item.get("type"),
+            }
+            if item.get("type") == "dir" and item_path not in visited_dirs:
+                child = get_contents(
+                    repo_id, item_path, token, branch=branch, base_url=base_url
+                )
+                if isinstance(child, list):
+                    _visit(item_path, child)
+
+    _visit(path, root_info)
+    return result
+
+
 def decode_inline_bytes(info: dict[str, Any] | None) -> bytes:
     if not info:
         return b""
