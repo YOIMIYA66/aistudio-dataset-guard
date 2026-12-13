@@ -15,7 +15,7 @@
 [![Baidu AI Studio](https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/badges/platform-baidu-ai-studio.svg)](#快速开始)
 [![Verified Real Files](https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/badges/guard-no-lfs-pointer-sha-256-manifest.svg)](#六项安全保障)
 
-**中文** · [English](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/README_EN.md) · [快速开始](#快速开始) · [命令矩阵](#命令矩阵) · [安全保障](#六项安全保障) · [Python SDK](#python-sdk) · [架构文档](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/docs/architecture.md) · [Changelog](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/CHANGELOG.md)
+**中文** · [English](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/README_EN.md) · [工作原理](#工作原理) · [快速开始](#快速开始) · [命令矩阵](#命令矩阵) · [系统架构](#系统架构) · [安全保障](#六项安全保障) · [Python SDK](#python-sdk) · [Changelog](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/CHANGELOG.md)
 
 </div>
 
@@ -23,33 +23,38 @@
 
 `aistudio-sdk` 解决“怎么把文件传上去”，`aistudio-dataset-guard` 解决的是工程落地里最容易踩坑的事：**绝不静默上传坏文件、泄露密钥或 Git LFS Pointer，绝不无授权删除远端数据；大目录也能并发体检、清洗分片、断点续传，并产出可复现的加密锁文件与回执。**
 
-```text
-  本地数据目录
-       │
-       ├─▶ 1. 准备与质检   init · fix · filter · scan · stats · audit (--html / --sarif) · pipeline
-       ├─▶ 2. 上传前守卫   preflight (LFS / 冲突 / 坏数据拦截) + TOCTOU 本地快照绑定
-       ├─▶ 3. 受控同步     upload (--skip-unchanged / --resume) · sync (--apply) · pull · clean (manifest)
-       └─▶ 4. 审计与复现   verify · lock (SHA-256 + Git blob SHA) · diff · init-card
-```
+## 工作原理
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/diagrams/guarded-upload-workflow-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="./docs/assets/diagrams/guarded-upload-workflow-light.svg" />
+    <img alt="AI Studio Dataset Guard 受保护发布工作流" src="./docs/assets/diagrams/guarded-upload-workflow-light.svg" width="100%" />
+  </picture>
+</p>
+
+<p align="center">
+  <sub>三阶段受保护发布闭环：离线质检清洗 → 写前预检与 TOCTOU 快照传输（任一异常零脏写中止）→ 上传后严格校验与加密锁文件固化（自适应 GitHub 亮/暗主题）。</sub>
+</p>
 
 ## 为什么选择 `aistudio-dataset-guard`
 
 | 能力维度 | 官方 `aistudio-sdk` | `aistudio-dataset-guard` |
 | :--- | :---: | :---: |
 | 基础数据集上传 | ✅ | ✅ |
-| Git LFS 规则拦截与两阶段受控修改（写失败自动回滚） | ❌ | ✅ |
-| 0–100 发布就绪度审计（`audit --html` 自包含报告 / `--sarif`） | ❌ | ✅ |
-| 零依赖流式密钥/PII 隐私扫描与脱敏（`scan --redact`） | ❌ | ✅ |
-| 深度体检、自动修复、语料过滤、流式分片与格式互转 | ❌ | ✅ |
-| 增量同步计划（`sync`）、并发拉取校验（`pull`）与断点续传 | ❌ | ✅ |
-| TOCTOU 本地快照保护 + Manifest SHA-256 授权清理 | ❌ | ✅ |
-| 加密锁文件（`lock` / `--remote` 零下载校验）+ Python SDK | ❌ | ✅ |
+| 本地 LFS 指针拦截 + 远端 `.gitattributes` 两阶段防护与自动回滚 | ❌ | ✅ |
+| 0–100 发布就绪度审计（`audit --html` 自包含报告 / `--sarif` 2.1.0） | ❌ | ✅ |
+| 零依赖流式密钥 / PII 隐私扫描与原子脱敏（`scan --redact --apply`） | ❌ | ✅ |
+| 深度体检、自动修复、语料过滤、RFC-4180 流式分片与格式互转 | ❌ | ✅ |
+| 增量同步计划（`sync`）、原子拉取校验（`pull`）与 JSON / SQLite WAL 断点续传 | ❌ | ✅ |
+| TOCTOU 本地快照保护 + 上传后精确 Git blob SHA 校验 + Manifest 授权清理 | ❌ | ✅ |
+| 加密锁文件（`lock` / `--remote` 零下载漂移校验）+ 完整类型标注 Python SDK | ❌ | ✅ |
 
 ---
 
 ## 安装与配置
 
-仅依赖 `requests`，无额外重型运行时依赖，支持 Python 3.9 – 3.13。
+仅依赖 `requests`，无额外重型运行时依赖，支持 Python 3.9 – 3.13（通过 `mypy --strict` 与 Ubuntu / Windows 跨平台 CI 门禁）。
 
 ```bash
 # 推荐：使用 pipx 隔离安装
@@ -104,7 +109,7 @@ aistudio-guard fix ./processed --dedupe-jsonl --apply
 # 流式清洗 JSONL 语料（长度过滤 + 必需字段校验 + 归一化近似去重）
 aistudio-guard filter ./raw.jsonl --output ./clean.jsonl --min-chars 10 --require-keys instruction,output --dedupe-normalized
 
-# 超大 JSONL / CSV / TSV 流式分片（CSV/TSV 自动保留表头）
+# 超大 JSONL / CSV / TSV 流式分片（保留 RFC-4180 多行引号字段与表头）
 aistudio-guard split ./processed/big.jsonl --max-mb 40 --output-dir ./processed/shards
 
 # 零依赖格式互转与确定性 train/val 划分
@@ -112,20 +117,23 @@ aistudio-guard convert ./raw.csv --output ./train.jsonl --to openai
 aistudio-guard sample ./train.jsonl --output ./train_split.jsonl --val-ratio 0.1 --seed 42
 ```
 
-### 3. 受保护上传、增量同步与拉取校验
+### 3. 受保护上传、增量同步与原子拉取
 
 ```bash
-# 受保护上传闭环：自动跳过未变更文件 + 断点续传（大批量支持 .sqlite3 WAL 状态库）+ 上传后强校验 + 加密回执
-aistudio-guard upload ./processed --skip-unchanged --state-file .upload-state.json --resume --verify --receipt upload-receipt.json
+# 受保护上传闭环：自动跳过未变更文件 + 断点续传 + 上传后精确 SHA 校验 + 快照绑定加密回执
+aistudio-guard upload ./processed --skip-unchanged --state-file .upload-state.sqlite3 --resume --verify --receipt upload-receipt.json
 
 # Terraform 风格同步计划：先预览 ADD / UPDATE / SKIP / REMOTE_ONLY，确认后再 --apply
 aistudio-guard sync ./processed --format table
 aistudio-guard sync ./processed --apply --verify --receipt sync-receipt.json
 
-# 并发增量拉取远端数据（拦截 LFS 指针 + 逐文件 SHA 校验）与远端浏览
+# 并发增量拉取远端数据（临时区暂存 + 拦截 LFS 指针 + 逐文件 SHA 校验后原子落盘）与远端浏览
 aistudio-guard pull ./local_copy --repo-id <owner>/<dataset-repo> --workers 8
 aistudio-guard ls --prefix data/ --format table
 ```
+
+> [!TIP]
+> **大批量文件上传建议**：将 `--state-file` 后缀指定为 `.sqlite3` 或 `.db` 即可启用零依赖 SQLite WAL 状态库（单行 O(1) 原子提交），配合 `--resume` 会在跳过前自动核验远端 Git blob 一致性，避免远端被删除或漂移后误跳过。
 
 ### 4. 可复现锁文件、版本对比与环境自检
 
@@ -138,26 +146,27 @@ aistudio-guard lock --verify dataset.lock.json --remote
 # 对比两个目录或两份锁文件的增删改与字节增量
 aistudio-guard diff v1/dataset.lock.json v2/dataset.lock.json --format table
 
-# 自动生成带真实文件清单与样本 Schema 的 Dataset Card、环境自检与补全脚本
+# 自动生成带真实文件清单与脱敏样本 Schema 的 Dataset Card、环境自检与补全脚本
 aistudio-guard init-card ./processed --output ./processed/README.md
 aistudio-guard doctor --repo-id <owner>/<dataset-repo>
 aistudio-guard completion bash   # 也支持 zsh / powershell
 ```
 
-> **机器可读契约**：任意子命令加上 `--json` 后，**`stdout` 只输出一份合法 JSON 文档**，进度与诊断日志全部走 `stderr`，且 Token 在所有输出通道强制脱敏。
+> [!IMPORTANT]
+> **机器可读契约**：任意子命令加上 `--json` 后，**`stdout` 只输出一份合法 JSON 文档**，进度与诊断日志全部走 `stderr`，且 Access Token 在人类可读输出、错误日志与 JSON 字段中强制全通道脱敏。
 
 ---
 
 ## 命令矩阵
 
-共内置 22 个子命令，按工作流阶段分组：
+共内置 **22 个子命令**，按工作流阶段分组：
 
 ### 数据体检与隐私安全
 
 | 子命令 | 说明 | 写远端 |
 | --- | --- | :---: |
 | `audit <path>` | 一站式 **0–100 发布就绪度评分**（深度体检 + 隐私扫描 + 画像），导出 `--html` 与 `--sarif` | 否 |
-| `pipeline <dir>` | 声明式 fail-fast 准备流水线，串联 `fix,scan,check,stats,audit,card,lock` | 否 |
+| `pipeline <dir>` | 声明式 fail-fast 准备流水线，默认按 `fix,scan,check,stats,audit,card,lock` 串联并复用缓存 | 否 |
 | `check <path>` | 只读预检（LFS Pointer、`.gitattributes` 风险、远端冲突；`--deep` 深度体检） | 否 |
 | `scan <path>` | O(1) 内存流式密钥与 PII 隐私扫描（PEM 私钥/常见 API Key/邮箱/手机号/身份证），支持 `--redact --apply` | 否 |
 | `stats <path>` | 零依赖 ML 数据集画像（记录数、重复率、CJK 感知 Token 估算、CSV 列空值率） | 否 |
@@ -168,7 +177,7 @@ aistudio-guard completion bash   # 也支持 zsh / powershell
 | --- | --- | :---: |
 | `fix <path>` | 原子修复 UTF-8 BOM、CRLF 换行、JSONL 空行及精确重复行（默认预览，`--apply` 落地） | 否 |
 | `filter <file>` | 流式清洗 JSONL 语料（长度上下限、必需字段、归一化近似去重、坏行隔离） | 否 |
-| `split <file>` | 零依赖流式分片超大 `.jsonl` / `.csv` / `.tsv`（CSV/TSV 自动保留表头） | 否 |
+| `split <file>` | 零依赖流式分片超大 `.jsonl` / `.csv` / `.tsv`（保留 RFC-4180 多行引号字段与表头，出错自动清理残片） | 否 |
 | `convert <file>` | 零依赖互转 JSONL、JSON、CSV、TSV、OpenAI Chat JSONL 与 ShareGPT JSONL | 否 |
 | `sample <file>` | 固定随机种子的确定性抽样与一键 `train` / `val` 数据集划分 | 否 |
 
@@ -176,10 +185,10 @@ aistudio-guard completion bash   # 也支持 zsh / powershell
 
 | 子命令 | 说明 | 写远端 |
 | --- | --- | :---: |
-| `upload <path>` | 预检 → TOCTOU 快照 → 并发上传 → 上传后校验，支持 `--skip-unchanged`、`--resume`、`--receipt` | 是 |
-| `sync <dir>` | 对比本地与远端 Git blob SHA，输出 `ADD / UPDATE / SKIP / REMOTE_ONLY` 计划 | 仅 `--apply` |
-| `pull <dest>` | 并发增量拉取远端数据集，强制拦截 LFS 指针、阻止符号链接逃逸并校验 Git blob SHA | 否（写本地） |
-| `verify <path>` | 并发审计远端字节数、`is_lfs` 标记、非指针正文与 `.gitattributes` 规则 | 否 |
+| `upload <path>` | 预检 → TOCTOU 快照 → 并发上传 → 严格 SHA 校验，支持 `--skip-unchanged`、`--resume`、`--receipt` | 是 |
+| `sync <dir>` | 对比本地与远端 Git blob SHA，输出 `ADD / UPDATE / SKIP / REMOTE_ONLY` 计划（写前自动做 LFS 预检） | 仅 `--apply` |
+| `pull <dest>` | 并发增量拉取远端数据集，强制拦截 LFS 指针、阻止符号链接逃逸并全量校验后原子落盘 | 否（写本地） |
+| `verify <path>` | 并发审计远端字节数、`is_lfs=False`、非指针正文、Git blob SHA 与 `.gitattributes` 规则 | 否 |
 | `ls` | 免下载列出远端仓库文件、大小与 Git blob SHA（支持 `--prefix` 与 `--format table`） | 否 |
 | `clean` | 按 SHA-256 Manifest 预览、校验并 `--apply` 删除远端文件（支持 `--prefix` 与 `--backslash`） | 仅 `--apply` |
 
@@ -188,22 +197,44 @@ aistudio-guard completion bash   # 也支持 zsh / powershell
 | 子命令 | 说明 | 写远端 |
 | --- | --- | :---: |
 | `init [dir]` | 一键生成 `.aistudio-guard.toml` 与 `.guardignore` 起步模板 | 否 |
-| `lock <dir>` | 流式双哈希生成/校验 `dataset.lock.json`（SHA-256 + Git blob SHA，支持 `--remote`） | 否 |
+| `lock <dir>` | 流式双哈希生成/校验 `dataset.lock.json`（SHA-256 + Git blob SHA，支持 `--remote` 且自动排除自身） | 否 |
 | `diff <a> <b>` | 并发哈希对比任意两个本地目录或 `dataset.lock.json` 快照及字节增量 | 否 |
-| `init-card <dir>` | 扫描真实文件清单、体积、行数与样本 Schema，自动生成标准 Dataset Card | 否 |
-| `doctor` | 解释器、依赖、配置文件、Token、端点及可选 `--repo-id` 健康自检 | 否 |
+| `init-card <dir>` | 扫描真实文件清单、体积、行数与脱敏样本 Schema，自动生成标准 Dataset Card | 否 |
+| `doctor` | 解释器、依赖、配置文件、Token、端点连通性及可选 `--repo-id` 健康自检 | 否 |
 | `completion` | 生成 `bash` / `zsh` / `powershell` Shell 自动补全脚本 | 否 |
+
+---
+
+## 系统架构
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/diagrams/system-architecture-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="./docs/assets/diagrams/system-architecture-light.svg" />
+    <img alt="AI Studio Dataset Guard 系统架构与安全边界" src="./docs/assets/diagrams/system-architecture-light.svg" width="100%" />
+  </picture>
+</p>
+
+| 分层 | 核心模块（`src/aistudio_dataset_guard/`） | 职责边界 |
+| :--- | :--- | :--- |
+| **CLI & SDK 入口** | `cli.py`, `sdk.py`, `formatting.py`, `reporters.py`, `models.py` | 22 个子命令、`GuardClient` 编程接口、单文档 `--json` 契约与 Token 脱敏 |
+| **离线准备与审计** | `pipeline.py`, `security.py`, `inspector.py`, `sanitizer.py`, `transform.py`, `profiler.py`, `sarif.py`, `ignore.py` | 0–100 就绪度评分、HTML/SARIF 报告、隐私扫描脱敏、清洗/分片/格式互转与策略配置 |
+| **写前安全守卫** | `lfs.py`, `snapshot.py`, `manifest.py`, `cleanup.py` | 本地/远端 LFS 拦截、TOCTOU 源文件身份绑定、SHA-256 两阶段授权 Manifest |
+| **校验与复现引擎** | `verifier.py`, `receipt.py`, `lifecycle.py` | 上传后严格 Git blob SHA 核验、快照绑定回执、JSON / SQLite WAL 状态库、原子 `pull` 与 `diff` |
+| **弹性传输层** | `client.py`, `config.py`, `paths.py`, `exceptions.py` | `HTTPAdapter` 连接池、共享 `_RateLimitGate` 429 门控、幂等 SHA-1 写入恢复与确定性退出码 |
+
+完整模块契约与 `--json` Schema 请参阅 [docs/architecture.md](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/docs/architecture.md)。
 
 ---
 
 ## 六项安全保障
 
-1. **上传前预检（Preflight）**：目标冲突、目录覆盖、远端 SHA 漂移、误传 `.gitattributes`、坏 JSONL/CSV 与本地 LFS 指针——全部在写入前拦截。
-2. **Git LFS 两阶段防护与回滚**：精准识别 `.gitattributes` 中的 `filter=lfs` 规则（兼容空格/Tab、引号、大小写与目录通配）；修改必须经过“预览 → 确认原 SHA 与 manifest digest → 确认写入”，写失败自动回滚原内容。
-3. **TOCTOU 本地快照保护**：上传前绑定源文件身份（`dev/ino/size/mtime/ctime`），读取前后二次校验，上传期间文件被修改或替换为符号链接立即中止。
-4. **上传后并发校验（Post-Upload Verify）**：逐文件核对远端字节数、`is_lfs=False`、正文非 LFS Pointer，并复查 `.gitattributes`。
-5. **Manifest SHA-256 授权清理**：`clean` 仅允许删除 manifest 中列明的 `path + sha`；digest 不符、仓库不符或越出授权前缀一律拒绝。
-6. **高并发韧性与可审计输出**：连接池复用、共享 `HTTP 429` 限流门控与 `Retry-After` 退避、原子文件写入、`--json` 机器契约与全通道 Token 脱敏。
+1. **上传前预检（Preflight）**：目标冲突、目录覆盖、远端 SHA 漂移、误传 `.gitattributes`、坏 JSONL/CSV 与本地 LFS 指针——全部在写入前拦截，CLI 与 SDK 四条写入路径全覆盖。
+2. **Git LFS 两阶段防护与回滚**：精准识别 `.gitattributes` 中针对 `.jsonl` / `.json` / `.csv` / `.tsv` / `.txt` 的 `filter=lfs` 规则（兼容空格/Tab、引号与大小写）；修改必须经过“预览 → 校验原 SHA 与 manifest digest → 确认写入”，写失败自动回滚原内容。
+3. **TOCTOU 本地快照保护**：上传前绑定源文件身份（`dev/ino/size/mtime/ctime`），读取前后二次校验，上传期间文件被修改或替换为符号链接立即以退出码 `30` 中止。
+4. **上传后严格校验与状态驱逐（Post-Upload Verify）**：逐文件核对远端字节数、`is_lfs=False`、正文非 LFS Pointer 与精确 Git blob SHA，并复查 `.gitattributes`；校验失败项自动从断点续传 `completed` 驱逐至 `failed`，回执直接哈希已发送快照字节。
+5. **Manifest SHA-256 授权清理**：`clean` 仅允许删除 manifest 中列明的 `path + sha`；digest 不符、仓库不符或越出授权前缀一律以退出码 `40` 拒绝。
+6. **高并发韧性与可审计输出**：连接池复用、共享 `HTTP 429` 限流门控与 `Retry-After` 退避、幂等 SHA-1 写入恢复、原子文件写入、`--json` 机器契约与全通道 Token 脱敏。
 
 ---
 
@@ -236,7 +267,7 @@ repos:
 
 ## Python SDK
 
-完整支持 PEP 561 类型注解（内置 `py.typed`）：
+完整支持 PEP 561 类型注解（内置 `py.typed`，通过 `mypy --strict`）：
 
 ```python
 from aistudio_dataset_guard import GuardClient
@@ -248,12 +279,12 @@ guard = GuardClient("Owner/my-dataset", branch="master", workers=8)
 findings = guard.check("./processed", deep=True, remote=False)
 remote_files = guard.ls(prefix="data/")
 
-# 2. 增量同步计划与受保护上传（自动生成加密回执）
+# 2. 增量同步计划与受保护上传（支持 SQLite WAL 状态库与快照绑定加密回执）
 plan = guard.plan_sync("./processed")
 uploaded = guard.upload(
     "./processed",
     skip_unchanged=True,
-    state_file=".upload-state.json",
+    state_file=".upload-state.sqlite3",
     resume=True,
     receipt_path="receipt.json",
 )
@@ -295,6 +326,7 @@ drifts = guard.verify_remote_lock("dataset.lock.json")
 ```bash
 pip install -e ".[dev]"
 ruff check src tests
+python -m mypy
 pytest --cov=aistudio_dataset_guard
 
 # 可选：针对真实 AI Studio 仓库运行只读在线集成测试
