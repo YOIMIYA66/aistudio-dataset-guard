@@ -1,9 +1,8 @@
 name: AI Studio Dataset Guard
 author: Bingrong Lyu
 description: >-
-  Audit a training dataset for readiness, secrets and PII on every pull request.
-  Produces SARIF for GitHub Code Scanning, an HTML readiness report, a GitHub
-  Step Summary, and an optional sticky PR comment.
+  Audit AI datasets for readiness, secrets, PII, schemas, and media integrity
+  with SARIF upload and sticky PR comments.
 
 branding:
   icon: shield

@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="AI Studio Dataset Guard logo">
+  <defs>
+    <linearGradient id="adgBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#171E2E"/>
+      <stop offset="100%" stop-color="#0D111A"/>
+    </linearGradient>
+    <linearGradient id="adgRim" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#3E4F6E"/>
+      <stop offset="100%" stop-color="#1E2638"/>
+    </linearGradient>
+    <linearGradient id="adgShield" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#60A5FA"/>
+      <stop offset="50%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#2563EB"/>
+    </linearGradient>
+    <linearGradient id="adgShieldFill" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#132642"/>
+      <stop offset="100%" stop-color="#0A1322"/>
+    </linearGradient>
+    <linearGradient id="adgDataStroke" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#93C5FD"/>
+      <stop offset="55%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#3B82F6"/>
+    </linearGradient>
+    <linearGradient id="adgDataFill" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#2563EB" stop-opacity="0.10"/>
+    </linearGradient>
+    <linearGradient id="adgVerify" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+  </defs>
+
+  <!-- App icon squircle matching AI-Net-Guard family -->
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#adgBg)"/>
+  <rect x="5" y="5" width="118" height="118" rx="27" fill="none" stroke="url(#adgRim)" stroke-width="2"/>
+
+  <!-- Subtle perimeter audit ring -->
+  <circle cx="64" cy="64" r="44" fill="none" stroke="#23324A" stroke-width="1.5" stroke-dasharray="4 6"/>
+
+  <!-- Faceted dataset guard shield -->
+  <path d="M 64 22 L 98 34 V 62 C 98 84 82.5 98.5 64 106 C 45.5 98.5 30 84 30 62 V 34 Z"
+        fill="url(#adgShieldFill)" stroke="url(#adgShield)" stroke-width="4.5" stroke-linejoin="round"/>
+
+  <!-- Inner bevel contour -->
+  <path d="M 64 31.5 L 89 40.5 V 61.5 C 89 78 77.5 89 64 95.5 C 50.5 89 39 78 39 61.5 V 40.5 Z"
+        fill="none" stroke="#264066" stroke-width="1.5" stroke-linejoin="round"/>
+
+  <!-- Apex indicator dot -->
+  <circle cx="64" cy="35" r="2.6" fill="#38BDF8"/>
+
+  <!-- Stacked verified dataset cylinder (real shards, zero LFS pointers) -->
+  <path d="M 47 50 V 73 C 47 76.2 54.6 78.8 64 78.8 C 73.4 78.8 81 76.2 81 73 V 50 Z"
+        fill="url(#adgDataFill)"/>
+  <ellipse cx="64" cy="50" rx="17" ry="5.6"
+           fill="#1A3558" stroke="url(#adgDataStroke)" stroke-width="2.6"/>
+  <path d="M 47 50 V 61.5 C 47 64.7 54.6 67.3 64 67.3 C 73.4 67.3 81 64.7 81 61.5 V 50"
+        fill="none" stroke="url(#adgDataStroke)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 47 61.5 V 73 C 47 76.2 54.6 78.8 64 78.8 C 73.4 78.8 81 76.2 81 73 V 61.5"
+        fill="none" stroke="url(#adgDataStroke)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Verified-real emerald seal badge -->
+  <circle cx="87" cy="85" r="15.5" fill="#0D111A"/>
+  <circle cx="87" cy="85" r="12.5" fill="url(#adgVerify)"/>
+  <path d="M 81.2 85.2 L 85.2 89.2 L 93.2 80.8"
+        fill="none" stroke="#0A1322" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

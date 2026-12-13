@@ -388,6 +388,28 @@ def test_action_yml_declares_marketplace_branding() -> None:
     assert "color: blue" in branding
 
 
+def test_action_yml_description_within_marketplace_limit() -> None:
+    text = ACTION_YML.read_text(encoding="utf-8")
+    match = re.search(r"^description:\s*>-\s*\n((?:  .+\n)+)", text, re.MULTILINE)
+    if match:
+        desc = " ".join(line.strip() for line in match.group(1).splitlines())
+    else:
+        single = re.search(r"^description:\s*(.+)$", text, re.MULTILINE)
+        assert single is not None
+        desc = single.group(1).strip().strip("'\"")
+    assert 0 < len(desc) < 125, f"action.yml description must be < 125 chars, got {len(desc)}: {desc!r}"
+
+
+def test_readme_logo_svg_exists() -> None:
+    icon_svg = REPO_ROOT / "docs" / "assets" / "icon.svg"
+    assert icon_svg.is_file()
+    svg_text = icon_svg.read_text(encoding="utf-8")
+    assert 'viewBox="0 0 128 128"' in svg_text
+    assert 'width="128" height="128"' in svg_text
+    readme_text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    assert 'docs/assets/icon.svg" alt="AI Studio Dataset Guard" width="80" height="80"' in readme_text
+
+
 def test_publish_workflow_automates_github_release_and_avoids_run_interpolation() -> None:
     publish_yml = REPO_ROOT / ".github" / "workflows" / "publish.yml"
     text = publish_yml.read_text(encoding="utf-8")

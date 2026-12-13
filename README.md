@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/icon.svg" alt="AI Studio Dataset Guard" width="80" height="80" />
+
 # AI Studio Dataset Guard
 
 **给飞桨 AI Studio / 星河社区数据集仓库打造的安全上传守卫 CLI & Python SDK**
@@ -262,7 +264,7 @@ ignore = ["*.tmp", ".DS_Store", "__pycache__/"]
 ```yaml
 repos:
   - repo: https://github.com/YOIMIYA66/aistudio-dataset-guard
-    rev: v1.4.1
+    rev: v1.4.2
     hooks:
       - id: aistudio-guard-check
 ```
