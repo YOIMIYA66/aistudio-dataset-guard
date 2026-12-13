@@ -27,9 +27,9 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/diagrams/guarded-upload-workflow-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="./docs/assets/diagrams/guarded-upload-workflow-light.svg" />
-    <img alt="AI Studio Dataset Guard 受保护发布工作流" src="./docs/assets/diagrams/guarded-upload-workflow-light.svg" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/diagrams/guarded-upload-workflow-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/diagrams/guarded-upload-workflow-light.svg" />
+    <img alt="AI Studio Dataset Guard 受保护发布工作流" src="https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/diagrams/guarded-upload-workflow-light.svg" width="100%" />
   </picture>
 </p>
 
@@ -209,19 +209,22 @@ aistudio-guard completion bash   # 也支持 zsh / powershell
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/diagrams/system-architecture-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="./docs/assets/diagrams/system-architecture-light.svg" />
-    <img alt="AI Studio Dataset Guard 系统架构与安全边界" src="./docs/assets/diagrams/system-architecture-light.svg" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/diagrams/system-architecture-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/diagrams/system-architecture-light.svg" />
+    <img alt="AI Studio Dataset Guard 系统架构与安全边界" src="https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/diagrams/system-architecture-light.svg" width="100%" />
   </picture>
 </p>
 
 | 分层 | 核心模块（`src/aistudio_dataset_guard/`） | 职责边界 |
 | :--- | :--- | :--- |
-| **CLI & SDK 入口** | `cli.py`, `sdk.py`, `formatting.py`, `reporters.py`, `models.py` | 22 个子命令、`GuardClient` 编程接口、单文档 `--json` 契约与 Token 脱敏 |
-| **离线准备与审计** | `pipeline.py`, `security.py`, `inspector.py`, `sanitizer.py`, `transform.py`, `profiler.py`, `sarif.py`, `ignore.py` | 0–100 就绪度评分、HTML/SARIF 报告、隐私扫描脱敏、清洗/分片/格式互转与策略配置 |
+| **CLI & SDK 入口** | `cli.py`, `sdk.py`, `engine.py`, `formatting.py`, `reporters.py`, `models.py` | 22 个子命令、`GuardClient` 编程接口、CLI 与 SDK 共用的统一快照绑定上传/同步执行引擎、单文档 `--json` 契约与 Token 脱敏 |
+| **离线准备与审计** | `pipeline.py`, `security.py`, `inspector.py`, `sanitizer.py`, `transform.py`, `profiler.py`, `sarif.py`, `ignore.py` | 0–100 就绪度评分、HTML/SARIF 报告、隐私扫描脱敏、O(1) 内存流式体检/清洗/分片/格式互转与策略配置 |
 | **写前安全守卫** | `lfs.py`, `snapshot.py`, `manifest.py`, `cleanup.py` | 本地/远端 LFS 拦截、TOCTOU 源文件身份绑定、SHA-256 两阶段授权 Manifest |
-| **校验与复现引擎** | `verifier.py`, `receipt.py`, `lifecycle.py` | 上传后严格 Git blob SHA 核验、快照绑定回执、JSON / SQLite WAL 状态库、原子 `pull` 与 `diff` |
-| **弹性传输层** | `client.py`, `config.py`, `paths.py`, `exceptions.py` | `HTTPAdapter` 连接池、共享 `_RateLimitGate` 429 门控、幂等 SHA-1 写入恢复与确定性退出码 |
+| **校验与复现引擎** | `verifier.py`, `receipt.py`, `lifecycle.py` | 上传后严格 Git blob SHA 核验、快照绑定回执、长连接 SQLite WAL 状态库与 5 字段本地摘要缓存、原子 `pull` 与 `diff` |
+| **弹性传输层** | `client.py`, `config.py`, `paths.py`, `exceptions.py` | HTTP 连接池、远端目录树 $O(D)$ 批量索引、AIMD 自适应并发与在途字节流控、共享 `_RateLimitGate` 429 门控、幂等 SHA-1 写入恢复与确定性退出码 |
+
+> [!TIP]
+> **v1.2.0 亮点**：长连接 SQLite WAL 断点状态 + 5 字段 `lstat` 校验的本地摘要缓存、远端目录树 $O(D)$ 批量预检/续传/校验、O(1) 内存流式体检与格式转换，以及 AIMD 自适应并发与在途字节流控。
 
 完整模块契约与 `--json` Schema 请参阅 [docs/architecture.md](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/docs/architecture.md)。
 
@@ -258,7 +261,7 @@ ignore = ["*.tmp", ".DS_Store", "__pycache__/"]
 ```yaml
 repos:
   - repo: https://github.com/YOIMIYA66/aistudio-dataset-guard
-    rev: v1.0.0
+    rev: v1.2.0
     hooks:
       - id: aistudio-guard-check
 ```

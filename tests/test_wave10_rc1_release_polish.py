@@ -14,7 +14,7 @@ from aistudio_dataset_guard import __version__, cli, lfs, models, receipt, sarif
 def test_single_source_version_consistency(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert __version__ == "1.0.0"
+    assert __version__ == "1.2.0"
     pyproj = Path(__file__).resolve().parents[1] / "pyproject.toml"
     match = re.search(r'^version\s*=\s*"([^"]+)"', pyproj.read_text(encoding="utf-8"), re.MULTILINE)
     assert match is not None

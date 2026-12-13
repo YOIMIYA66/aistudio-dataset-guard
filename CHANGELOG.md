@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.2.0
+
+Performance and scalability release: unified upload orchestration, persistent upload state, O(1)-memory streaming, and adaptive concurrency. Strict `mypy`, `ruff`, and cross-platform offline tests remain green.
+
+### Added
+
+- Unified snapshot-bound upload & sync execution engine (`engine.py`) shared by the CLI and `GuardClient`, eliminating ~780 lines of duplicated orchestration.
+- Persistent single-connection SQLite WAL upload state session (`receipt.open_upload_state_writer()`) with sidecar-free read-only loads (`?mode=ro&immutable=1` / crash-recovery `?mode=ro`) and a dataset-root exclusion guard (210× faster 3,000-file state persistence vs JSON).
+- Remote directory-tree index (`client.list_repo_tree_index()`) and $O(D)$ batch fast paths across `preflight_upload_targets`, `resolve_resumed_skips`, and `verify_files` (with safe per-file fallback and parallel single-pass local digest reuse via `inspector.precompute_local_digests()`).
+- Verifiable local SQLite digest cache (`receipt.LocalDigestCache` / `open_digest_cache()`) inside `.sqlite3`/`.db` state databases, strictly checked against the 5-field `lstat` identity `(dev, ino, size, mtime_ns, ctime_ns)` stored as `TEXT` for unsigned 64-bit NTFS/ReFS safety; symlink-safe and TOCTOU-guarded.
+- AIMD adaptive concurrency controller with a 64 MiB default in-flight byte budget (`client.AdaptiveConcurrencyController`), coupled to `_RateLimitGate` 429 throttle events.
+
+### Changed
+
+- Rewrote `inspector.inspect_local_files(..., deep=True)` and `transform.convert_dataset_file()` to true O(1)-memory streaming (`open_bound_file` with pre-close `fstat`/`st_ctime_ns`/`samestat` drift checks, file-level UTF-8 byte offsets, CSV UTF-8 precedence, and atomic same-directory temp-file commits; < 0.1 MiB peak memory on 10 MiB JSONL).
+- Updated `README.md` diagram URLs to PyPI-safe `raw.githubusercontent.com` URLs so both GitHub and PyPI render the Archify diagrams cleanly.
+
 ## 1.0.0
 
 First stable production release, verified end-to-end against live Baidu AI Studio repositories and backed by strict `mypy`, `ruff`, and 226+ cross-platform offline tests.

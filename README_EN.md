@@ -10,6 +10,14 @@
 
 Zero extra runtime dependencies beyond `requests`, 100% backwards-compatible with the legacy single-script interface and tab-separated output protocol, and strictly typed (`mypy --strict`, PEP 561 `py.typed`).
 
+## What's New in v1.2.0
+
+- **Unified `engine.py`**: one snapshot-bound upload & sync execution engine shared by the CLI and `GuardClient`.
+- **Persistent SQLite WAL upload state + local digest cache**: a single-connection WAL session and a verifiable digest cache keyed on 5-field `lstat` identity, so large `--resume` runs skip re-hashing unchanged files.
+- **$O(D)$ tree-index preflight / resume / verify**: `client.list_repo_tree_index()` batches remote lookups instead of querying per file.
+- **O(1)-memory streaming inspect & convert**: `check --deep` and `convert` stream files instead of loading them.
+- **AIMD concurrency + in-flight byte budget**: adaptive worker count with a 64 MiB in-flight byte cap, coupled to 429 throttling.
+
 ## Installation
 
 ```bash
@@ -81,7 +89,7 @@ Add to your dataset repository's `.pre-commit-config.yaml`:
 ```yaml
 repos:
   - repo: https://github.com/YOIMIYA66/aistudio-dataset-guard
-    rev: v1.0.0
+    rev: v1.2.0
     hooks:
       - id: aistudio-guard-check
 ```
