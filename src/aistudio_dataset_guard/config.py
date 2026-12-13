@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import os
 
 from . import reporters
@@ -15,6 +16,19 @@ DEFAULT_BASE_URL = "https://git.aistudio.baidu.com"
 DEFAULT_BRANCH = "master"
 DEFAULT_WORKERS = 4
 LARGE_FILE_WARN_BYTES = 50 * 1024 * 1024  # 50 MiB
+CSV_FIELD_SIZE_LIMIT = 64 * 1024 * 1024  # 64 MiB
+
+
+def ensure_csv_field_size_limit(limit: int = CSV_FIELD_SIZE_LIMIT) -> None:
+    """Safely raise Python's global csv field size limit within platform C long bounds."""
+
+    current = limit
+    while current > 0:
+        try:
+            csv.field_size_limit(current)
+            return
+        except OverflowError:
+            current //= 2
 
 
 def token_from_env() -> str:

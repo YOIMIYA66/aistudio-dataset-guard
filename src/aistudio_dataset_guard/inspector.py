@@ -3,27 +3,40 @@
 from __future__ import annotations
 
 import csv
-import datetime as dt
+import hashlib
 import io
 import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from . import client, config, lfs, models, paths, snapshot
+from . import client, config, formatting, lfs, models, paths, security, snapshot
 from .exceptions import UsageError, die
 
 TEXT_EXTENSIONS = frozenset({".jsonl", ".json", ".csv", ".tsv", ".txt", ".md"})
 
 
-def _human_size(num_bytes: int) -> str:
-    units = ("B", "KiB", "MiB", "GiB")
-    value = float(num_bytes)
-    for unit in units:
-        if value < 1024.0 or unit == units[-1]:
-            return f"{int(value)} B" if unit == "B" else f"{value:.2f} {unit}"
-        value /= 1024.0
-    return f"{num_bytes} B"
+config.ensure_csv_field_size_limit()
+
+
+_SAMPLE_STRING_LIMIT = 512
+
+
+def _safe_sample_text(value: str) -> str:
+    redacted = security.redact_text(value)
+    if len(redacted) > _SAMPLE_STRING_LIMIT:
+        return redacted[:_SAMPLE_STRING_LIMIT] + "...[truncated]"
+    return redacted
+
+
+def _safe_sample_value(value: Any) -> Any:
+    if isinstance(value, str):
+        return _safe_sample_text(value)
+    if isinstance(value, list):
+        return [_safe_sample_value(item) for item in value]
+    if isinstance(value, dict):
+        return {_safe_sample_text(str(key)): _safe_sample_value(item) for key, item in value.items()}
+    return value
 
 
 def inspect_local_files(
@@ -82,8 +95,8 @@ def inspect_local_files(
                     severity="warning",
                     code="large_file",
                     message=(
-                        f"local file exceeds {_human_size(large_file_bytes)} "
-                        f"({_human_size(size)}) and may hit contents API limits: {repo_path}"
+                        f"local file exceeds {formatting.human_bytes(large_file_bytes)} "
+                        f"({formatting.human_bytes(size)}) and may hit contents API limits: {repo_path}"
                     ),
                 )
             )
@@ -127,8 +140,6 @@ def inspect_local_files(
                         )
                     )
             elif ext == ".jsonl":
-                import hashlib
-
                 if raw.startswith(client.UTF8_BOM):
                     findings.append(
                         models.HealthFinding(
@@ -194,7 +205,18 @@ def inspect_local_files(
                         )
                     )
             elif ext == ".csv":
-                rows = list(csv.reader(io.StringIO(text.lstrip("\ufeff"))))
+                try:
+                    rows = list(csv.reader(io.StringIO(text.lstrip("\ufeff"))))
+                except csv.Error as exc:
+                    findings.append(
+                        models.HealthFinding(
+                            path=repo_path,
+                            severity="error",
+                            code="invalid_csv",
+                            message=f"malformed CSV in {repo_path}: {exc}",
+                        )
+                    )
+                    continue
                 if rows:
                     expected_cols = len(rows[0])
                     for lineno, row in enumerate(rows[1:], start=2):
@@ -320,8 +342,10 @@ def _count_rows_and_sample(local_path: Path, ext: str) -> tuple[str, dict[str, A
             text = raw.decode("utf-8")
         except UnicodeDecodeError:
             return "-", None
-        reader = csv.reader(io.StringIO(text))
-        row_count = sum(1 for _ in reader)
+        try:
+            row_count = sum(1 for _ in csv.reader(io.StringIO(text)))
+        except csv.Error:
+            return "-", None
         return str(max(row_count - 1, 0)), None
     if ext == ".json":
         raw = local_path.read_bytes()
@@ -365,14 +389,13 @@ def generate_dataset_card(
         fmt = ext.lstrip(".").upper() if ext else "FILE"
         rows_str, sample = _count_rows_and_sample(local_path, ext)
         if sample is not None and sample_schema is None:
-            sample_schema = sample
+            sample_schema = _safe_sample_value(sample)
         usage = _infer_usage(repo_path)
         inventory_rows.append(
-            f"| `{repo_path}` | {fmt} | {rows_str} | {_human_size(size)} | {usage} |"
+            f"| `{repo_path}` | {fmt} | {rows_str} | {formatting.human_bytes(size)} | {usage} |"
         )
         tree_lines.append(f"  {repo_path}")
 
-    today = dt.date.today().isoformat()
     schema_block = (
         json.dumps(sample_schema, ensure_ascii=False, indent=2)
         if sample_schema is not None
@@ -385,7 +408,7 @@ def generate_dataset_card(
         "## Overview",
         "",
         (
-            f"This dataset contains {len(files)} file(s) ({_human_size(total_bytes)} total) "
+            f"This dataset contains {len(files)} file(s) ({formatting.human_bytes(total_bytes)} total) "
             "prepared for AI Studio / PaddlePaddle community usage. Real files are stored "
             "directly in the dataset Git repository rather than Git LFS pointer files."
         ),
@@ -394,7 +417,7 @@ def generate_dataset_card(
         "",
         f"- AI Studio repo_id: `{repo_label}`",
         f"- Total files: {len(files)}",
-        f"- Total size: {_human_size(total_bytes)}",
+        f"- Total size: {formatting.human_bytes(total_bytes)}",
         "",
         "## Directory Structure",
         "",
@@ -416,17 +439,17 @@ def generate_dataset_card(
         schema_block,
         "```",
         "",
-        "## Upload Verification",
+        "## Pre-upload Verification Checklist",
         "",
-        f"Verification date: {today}",
+        "These checks have not been executed against the remote repository.",
         "",
         "| Check | Result |",
         "| --- | --- |",
-        "| Remote file size equals local size | pass |",
-        "| `is_lfs:false` | pass |",
-        "| No Git LFS pointer text | pass |",
-        "| No JSON/JSONL/CSV LFS rules in `.gitattributes` | pass |",
-        "| Repository paths use forward slashes | pass |",
+        "| Remote file size equals local size | pending |",
+        "| `is_lfs:false` | pending |",
+        "| No Git LFS pointer text | pending |",
+        "| No JSON/JSONL/CSV LFS rules in `.gitattributes` | pending |",
+        "| Repository paths use forward slashes | pending |",
         "",
         "## License",
         "",

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import importlib.metadata
 import json
 import os
 import sys
@@ -1505,7 +1506,11 @@ def _cmd_doctor(rest: list[str]) -> None:
 
     proj = ignore.load_project_config()
     reporters.line(f"DOCTOR\tpython\t{sys.version.split()[0]}")
-    reporters.line(f"DOCTOR\trequests\t{client.requests.__version__}")
+    try:
+        requests_version = importlib.metadata.version("requests")
+    except importlib.metadata.PackageNotFoundError:
+        requests_version = getattr(client.requests, "__version__", "unknown")
+    reporters.line(f"DOCTOR\trequests\t{requests_version}")
     reporters.line(f"DOCTOR\tconfig\t{proj.source if proj.source else 'none'}")
     token = os.environ.get(config.TOKEN_ENV, "").strip()
     if token:
@@ -1686,7 +1691,8 @@ def _cmd_stats(rest: list[str]) -> None:
     proj = ignore.load_project_config(Path(args.path) if Path(args.path).exists() else None)
     excludes = list(proj.ignore) + list(args.exclude or [])
     files = _collect_files(args.path, None, excludes=excludes)
-    prof = profiler.profile_dataset(files)
+    workers = max(1, proj.workers or config.DEFAULT_WORKERS)
+    prof = profiler.profile_dataset(files, workers=workers)
     reporters.set_data(prof)
 
     reporters.line(
@@ -1793,7 +1799,10 @@ def _cmd_diff(rest: list[str]) -> None:
 
     proj = ignore.load_project_config()
     excludes = list(proj.ignore) + list(args.exclude or [])
-    result = lifecycle.diff_snapshots(Path(args.source_a), Path(args.source_b), excludes=excludes)
+    workers = max(1, proj.workers or config.DEFAULT_WORKERS)
+    result = lifecycle.diff_snapshots(
+        Path(args.source_a), Path(args.source_b), excludes=excludes, workers=workers
+    )
     reporters.set_data(result)
     s = result["summary"]
     reporters.line(

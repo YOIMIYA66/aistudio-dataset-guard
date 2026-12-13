@@ -249,7 +249,7 @@ def pull_dataset(
         else:
             data = b""
 
-        if lfs.is_lfs_pointer(data.decode("utf-8", errors="ignore")):
+        if lfs.is_lfs_pointer(data[:1024].decode("utf-8", errors="ignore")):
             die(
                 f"Refusing to save Git LFS pointer content for {repo_path}",
                 error=VerificationError,

@@ -235,6 +235,7 @@ def run_local_pipeline(
             audit = compute_readiness_audit(active_files)
             detail = f"score={audit['score']}/100 grade={audit['grade']}"
             if html_output is not None:
+                html_output.parent.mkdir(parents=True, exist_ok=True)
                 paths.atomic_write_bytes(html_output, render_audit_html(audit).encode("utf-8"))
             if sarif_output is not None:
                 doc = sarif.build_sarif_report(audit["_finding_objects"], tool_version=__version__)

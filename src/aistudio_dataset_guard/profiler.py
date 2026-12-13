@@ -10,7 +10,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from . import formatting
+from . import config, formatting
+
+config.ensure_csv_field_size_limit()
 
 
 def _percentile(sorted_vals: list[int], pct: float) -> int:
@@ -109,6 +111,8 @@ def _profile_tabular(path: Path, delimiter: str) -> dict[str, Any]:
     rows = 0
     empty_cells: Counter[int] = Counter()
     mismatched_rows = 0
+    truncated = False
+    warnings: list[str] = []
 
     with path.open("r", encoding="utf-8-sig", errors="replace", newline="") as fh:
         reader = csv.reader(fh, delimiter=delimiter)
@@ -125,8 +129,10 @@ def _profile_tabular(path: Path, delimiter: str) -> dict[str, Any]:
                 for col_i, cell in enumerate(row[: len(headers)]):
                     if not cell.strip():
                         empty_cells[col_i] += 1
-        except csv.Error:
+        except csv.Error as exc:
             mismatched_rows += 1
+            truncated = True
+            warnings.append(f"CSV parsing stopped early: {exc}")
 
     columns = [
         {
@@ -141,6 +147,8 @@ def _profile_tabular(path: Path, delimiter: str) -> dict[str, Any]:
         "rows": rows,
         "columnCount": len(headers),
         "mismatchedRows": mismatched_rows,
+        "truncated": truncated,
+        "warnings": warnings,
         "columns": columns,
     }
 
@@ -255,9 +263,10 @@ def render_stats_markdown(profile: dict[str, Any]) -> str:
                     f"~{prof['estimatedTokens']:,} tokens"
                 )
             else:
+                trunc_note = ", TRUNCATED" if prof.get("truncated") else ""
                 lines.append(
                     f"- **`{item['path']}`** ({formatting.human_bytes(item['bytes'])}): "
                     f"{prof['rows']:,} rows x {prof['columnCount']} cols "
-                    f"(mismatched rows: {prof['mismatchedRows']})"
+                    f"(mismatched rows: {prof['mismatchedRows']}{trunc_note})"
                 )
     return "\n".join(lines) + "\n"
