@@ -16,7 +16,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Verify tag matches package version
+      - name: Verify tag matches package version and Chinese CHANGELOG policy
         env:
           TAG_NAME: ${{ github.ref_name }}
         run: |
@@ -39,7 +39,39 @@ jobs:
                   f"Tag {tag!r} does not match pyproject.toml ({pkg_ver!r}) / __init__.py ({init_ver!r})\n"
               )
               sys.exit(1)
-          print(f"Verified release tag {tag} == {pkg_ver}")
+
+          changelog = Path("CHANGELOG.md").read_text(encoding="utf-8")
+          section_match = re.search(
+              rf"^##\s+{re.escape(expected)}\s*$(.*?)(?=^##\s+|\Z)",
+              changelog,
+              re.MULTILINE | re.DOTALL,
+          )
+          if not section_match:
+              sys.stderr.write(f"CHANGELOG.md is missing section '## {expected}'\n")
+              sys.exit(1)
+
+          section_body = section_match.group(1).strip()
+          cjk_count = len(re.findall(r"[\u4e00-\u9fff]", section_body))
+          if cjk_count < 20:
+              sys.stderr.write(
+                  f"CHANGELOG.md section '## {expected}' must be written in Simplified Chinese "
+                  f"(found {cjk_count} CJK chars, minimum 20)\n"
+              )
+              sys.exit(1)
+
+          forbidden = re.search(
+              r"^###?\s+(Added|Changed|Fixed|Highlights|What's New)\s*$",
+              section_body,
+              re.MULTILINE,
+          )
+          if forbidden:
+              sys.stderr.write(
+                  f"CHANGELOG.md section '## {expected}' uses English heading {forbidden.group(0)!r}; "
+                  "use Chinese headings (### 新增 / ### 变更 / ### 修复)\n"
+              )
+              sys.exit(1)
+
+          print(f"Verified release tag {tag} == {pkg_ver} and Simplified Chinese CHANGELOG ({cjk_count} CJK chars)")
           PY
       - name: Build & validate distributions
         run: |
@@ -79,17 +111,21 @@ jobs:
         with:
           name: dist
           path: dist/
-      - name: Extract CHANGELOG notes
+      - name: Extract Simplified Chinese CHANGELOG notes
         env:
           TAG_NAME: ${{ github.ref_name }}
+          REPO_SLUG: ${{ github.repository }}
         run: |
           python - <<'PY'
           import os
           import re
+          import subprocess
           from pathlib import Path
 
           tag = os.environ["TAG_NAME"]
+          repo = os.environ["REPO_SLUG"]
           ver = tag[1:] if tag.startswith("v") else tag
+          is_pre = bool(re.search(r"(a|b|rc|dev|-)", ver))
           changelog = Path("CHANGELOG.md").read_text(encoding="utf-8")
           pattern = re.compile(
               rf"^##\s+{re.escape(ver)}\s*$(.*?)(?=^##\s+|\Z)",
@@ -97,13 +133,58 @@ jobs:
           )
           match = pattern.search(changelog)
           body = match.group(1).strip() if match else ""
-          if body:
-              body += (
-                  "\n\n### Install / Upgrade\n```bash\n"
+
+          prev_tag = ""
+          tags_out = subprocess.run(
+              ["git", "tag", "--sort=-creatordate"],
+              capture_output=True,
+              text=True,
+              check=False,
+          ).stdout.splitlines()
+          for candidate in tags_out:
+              if candidate == tag or not re.match(r"^v\d+\.\d+\.\d+", candidate):
+                  continue
+              prev_tag = candidate
+              break
+
+          install_block = (
+              f"pip install --pre -U aistudio-dataset-guard=={ver}"
+              if is_pre
+              else (
+                  "# 推荐：使用 pipx 隔离安装或升级\n"
+                  "pipx install aistudio-dataset-guard\n"
+                  "pipx upgrade aistudio-dataset-guard\n\n"
+                  "# 或使用 pip 安装 / 升级\n"
                   f"pip install -U aistudio-dataset-guard=={ver}\n"
-                  "```\n"
+                  "# 可选 Parquet 支持：\n"
+                  f'pip install -U "aistudio-dataset-guard[parquet]=={ver}"'
               )
-          Path("/tmp/release-notes.md").write_text(body, encoding="utf-8")
+          )
+
+          parts = [
+              f"# `aistudio-dataset-guard` {tag} 发布说明",
+              "",
+              "## 安装 / 升级",
+              "",
+              "```bash",
+              install_block,
+              "```",
+              "",
+              f"PyPI 正式包地址：[pypi.org/project/aistudio-dataset-guard/{ver}/](https://pypi.org/project/aistudio-dataset-guard/{ver}/)",
+              "",
+              "---",
+              "",
+              body,
+          ]
+          if prev_tag:
+              parts.extend(
+                  [
+                      "",
+                      f"**完整变更对比**：https://github.com/{repo}/compare/{prev_tag}...{tag}",
+                  ]
+              )
+
+          Path("/tmp/release-notes.md").write_text("\n".join(parts).strip() + "\n", encoding="utf-8")
           PY
       - name: Create or update GitHub Release
         env:
@@ -120,11 +201,7 @@ jobs:
             else
               flags+=(--latest)
             fi
-            if [[ -s /tmp/release-notes.md ]]; then
-              flags+=(--notes-file /tmp/release-notes.md)
-            else
-              flags+=(--generate-notes)
-            fi
+            flags+=(--notes-file /tmp/release-notes.md)
             gh release create "${TAG_NAME}" dist/* "${flags[@]}"
           fi
       - name: Update floating major tag for GitHub Action consumers
