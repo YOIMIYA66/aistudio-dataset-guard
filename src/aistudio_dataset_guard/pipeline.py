@@ -2,16 +2,27 @@
 
 from __future__ import annotations
 
+import codecs
+import csv
+import hashlib
 import html
+import io
+import json
+import re
 import time
+from collections import Counter
+from collections.abc import Iterator
+from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import IO, Any, cast
 
 from . import (
     __version__,
+    config,
     formatting,
     ignore,
     inspector,
+    lfs,
     models,
     paths,
     profiler,
@@ -23,6 +34,666 @@ from . import (
 )
 from .exceptions import PreflightError, UsageError, die
 
+_AUDIT_UTF8_BOM = b"\xef\xbb\xbf"
+_AUDIT_LONE_CR_RE = re.compile(rb"\r(?!\n)")
+
+
+def _audit_fast_path_available() -> bool:
+    return all(
+        getattr(function, "__module__", None) == module
+        for function, module in (
+            (inspector.inspect_local_files, "aistudio_dataset_guard.inspector"),
+            (security.scan_dataset_files, "aistudio_dataset_guard.security"),
+            (profiler.profile_dataset, "aistudio_dataset_guard.profiler"),
+        )
+    )
+
+
+def _audit_invalid_utf8(repo_path: str, exc: UnicodeDecodeError) -> models.HealthFinding:
+    return models.HealthFinding(
+        path=repo_path,
+        severity="error",
+        code="invalid_utf8",
+        message=f"invalid UTF-8 encoding in {repo_path}: {exc}",
+    )
+
+
+def _audit_scan_line(
+    repo_path: str,
+    line_no: int,
+    raw_line: str,
+    findings: list[models.HealthFinding],
+    counts_by_rule: dict[str, int],
+) -> None:
+    line = raw_line.rstrip("\r\n")
+    for rule in security.DEFAULT_RULES:
+        for match in rule.pattern.finditer(line):
+            matched = match.group(0)
+            if rule.validator is not None and not rule.validator(matched):
+                continue
+            counts_by_rule[rule.rule_id] = counts_by_rule.get(rule.rule_id, 0) + 1
+            findings.append(
+                models.HealthFinding(
+                    path=repo_path,
+                    severity=rule.severity,
+                    code=rule.rule_id,
+                    message=(
+                        f"line {line_no}: detected {rule.rule_id} "
+                        f"({security._mask_preview(matched)})"
+                    ),
+                )
+            )
+
+
+class _AuditJsonlProfile:
+    def __init__(self) -> None:
+        self.total_lines = 0
+        self.valid_records = 0
+        self.invalid_records = 0
+        self.seen_hashes: set[bytes] = set()
+        self.duplicates = 0
+        self.key_counts: Counter[str] = Counter()
+        self.text_lengths: list[int] = []
+        self.estimated_tokens = 0
+
+    def add(self, raw: bytes) -> None:
+        if not raw.strip():
+            return
+        self.total_lines += 1
+        stripped = raw.strip()
+        if self.total_lines == 1 and stripped.startswith(_AUDIT_UTF8_BOM):
+            stripped = stripped[3:]
+        digest = hashlib.sha256(stripped).digest()
+        if digest in self.seen_hashes:
+            self.duplicates += 1
+        else:
+            self.seen_hashes.add(digest)
+        try:
+            obj = json.loads(stripped.decode("utf-8-sig"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self.invalid_records += 1
+            return
+        self.valid_records += 1
+        if not isinstance(obj, dict):
+            return
+        row_chars = 0
+        for key, val in obj.items():
+            self.key_counts[str(key)] += 1
+            if isinstance(val, str):
+                row_chars += len(val)
+                self.estimated_tokens += profiler._estimate_tokens(val)
+            elif isinstance(val, list):
+                for elem in val:
+                    if isinstance(elem, dict):
+                        for value in elem.values():
+                            if isinstance(value, str):
+                                row_chars += len(value)
+                                self.estimated_tokens += profiler._estimate_tokens(value)
+                    elif isinstance(elem, str):
+                        row_chars += len(elem)
+                        self.estimated_tokens += profiler._estimate_tokens(elem)
+        self.text_lengths.append(row_chars)
+
+    def finish(self) -> dict[str, Any]:
+        self.text_lengths.sort()
+        valid_records = self.valid_records
+        return {
+            "format": "jsonl",
+            "records": self.total_lines,
+            "validRecords": valid_records,
+            "invalidRecords": self.invalid_records,
+            "duplicates": self.duplicates,
+            "duplicateRatio": round(self.duplicates / self.total_lines, 4)
+            if self.total_lines
+            else 0.0,
+            "estimatedTokens": self.estimated_tokens,
+            "topKeys": [
+                {
+                    "key": key,
+                    "count": count,
+                    "coverage": round(count / valid_records, 4) if valid_records else 0.0,
+                }
+                for key, count in self.key_counts.most_common(12)
+            ],
+            "charLength": {
+                "min": self.text_lengths[0] if self.text_lengths else 0,
+                "p50": profiler._percentile(self.text_lengths, 50),
+                "p95": profiler._percentile(self.text_lengths, 95),
+                "max": self.text_lengths[-1] if self.text_lengths else 0,
+            },
+        }
+
+
+def _stream_audit_jsonl(
+    handle: IO[bytes],
+    repo_path: str,
+    *,
+    health_enabled: bool,
+    scan_enabled: bool,
+    profile_enabled: bool,
+    scan_findings: list[models.HealthFinding],
+    counts_by_rule: dict[str, int],
+) -> tuple[list[models.HealthFinding], dict[str, Any] | None]:
+    has_bom = False
+    has_crlf = False
+    non_empty = 0
+    duplicates = 0
+    seen_hashes: set[bytes] = set()
+    invalid: models.HealthFinding | None = None
+    invalid_utf8: UnicodeDecodeError | None = None
+    lineno = 0
+    file_offset = 0
+    scan_line_no = 0
+    jsonl_profile = _AuditJsonlProfile() if profile_enabled else None
+
+    for raw_line in handle:
+        if jsonl_profile is not None:
+            jsonl_profile.add(raw_line)
+        if scan_enabled:
+            decoded = raw_line.decode("utf-8", errors="replace")
+            with io.StringIO(decoded, newline="") as text:
+                for security_line in text:
+                    scan_line_no += 1
+                    _audit_scan_line(
+                        repo_path, scan_line_no, security_line, scan_findings, counts_by_rule
+                    )
+        if not health_enabled or invalid_utf8 is not None:
+            continue
+        has_crlf = has_crlf or b"\r\n" in raw_line
+        line_cursor = file_offset
+        file_offset += len(raw_line)
+        segments = _AUDIT_LONE_CR_RE.split(raw_line)
+        for seg_idx, segment in enumerate(segments):
+            if seg_idx > 0:
+                line_cursor += 1
+            seg_start = line_cursor
+            line_cursor += len(segment)
+            lineno += 1
+            if lineno == 1:
+                while segment.startswith(_AUDIT_UTF8_BOM):
+                    has_bom = True
+                    seg_start += len(_AUDIT_UTF8_BOM)
+                    segment = segment[len(_AUDIT_UTF8_BOM) :]
+            try:
+                stripped = segment.decode("utf-8").strip()
+            except UnicodeDecodeError as exc:
+                invalid_utf8 = UnicodeDecodeError(
+                    exc.encoding,
+                    exc.object,
+                    seg_start + exc.start,
+                    seg_start + exc.end,
+                    exc.reason,
+                )
+                break
+            if invalid is not None or not stripped:
+                continue
+            non_empty += 1
+            try:
+                json.loads(stripped)
+            except json.JSONDecodeError as exc:
+                invalid = models.HealthFinding(
+                    path=repo_path,
+                    severity="error",
+                    code="invalid_jsonl",
+                    message=f"invalid JSONL in {repo_path} at line {lineno}: {exc.msg}",
+                )
+                continue
+            record_hash = hashlib.sha256(stripped.encode("utf-8")).digest()
+            if record_hash in seen_hashes:
+                duplicates += 1
+            else:
+                seen_hashes.add(record_hash)
+
+    findings: list[models.HealthFinding] = []
+    if invalid_utf8 is not None:
+        findings.append(_audit_invalid_utf8(repo_path, invalid_utf8))
+    else:
+        if has_bom:
+            findings.append(
+                models.HealthFinding(
+                    path=repo_path,
+                    severity="warning",
+                    code="utf8_bom",
+                    message=f"JSONL file starts with UTF-8 BOM which may break some trainers: {repo_path}",
+                )
+            )
+        if has_crlf:
+            findings.append(
+                models.HealthFinding(
+                    path=repo_path,
+                    severity="warning",
+                    code="crlf_line_endings",
+                    message=f"JSONL file uses CRLF line endings; prefer LF for Linux training jobs: {repo_path}",
+                )
+            )
+        if invalid is not None:
+            findings.append(invalid)
+        if non_empty == 0:
+            findings.append(
+                models.HealthFinding(
+                    path=repo_path,
+                    severity="error",
+                    code="empty_jsonl",
+                    message=f"JSONL file contains no records: {repo_path}",
+                )
+            )
+        elif duplicates > 0:
+            findings.append(
+                models.HealthFinding(
+                    path=repo_path,
+                    severity="warning",
+                    code="duplicate_jsonl_records",
+                    message=f"JSONL file contains {duplicates} exact duplicate record(s): {repo_path}",
+                )
+            )
+    return findings, jsonl_profile.finish() if jsonl_profile is not None else None
+
+
+class _AuditValidatingRaw(io.RawIOBase):
+    def __init__(self, raw: IO[bytes], encoding: str, *, chunk_size: int | None = None) -> None:
+        self._raw = raw
+        self._decoder = codecs.getincrementaldecoder(encoding)()
+        self.error: UnicodeDecodeError | None = None
+        self._chunk_size = chunk_size
+        self._pending = b""
+        self._finalized = False
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: Any) -> int:
+        if not self._pending:
+            data = self._raw.read(self._chunk_size or len(buffer))
+            if not data:
+                if self.error is None and not self._finalized:
+                    self._finalized = True
+                    try:
+                        self._decoder.decode(b"", final=True)
+                    except UnicodeDecodeError as exc:
+                        self.error = exc
+                return 0
+            if self.error is None:
+                try:
+                    self._decoder.decode(data)
+                except UnicodeDecodeError as exc:
+                    self.error = exc
+            self._pending = data
+        data = self._pending[: len(buffer)]
+        self._pending = self._pending[len(data) :]
+        buffer[: len(data)] = data
+        return len(data)
+
+
+def _stream_audit_tabular(
+    handle: IO[bytes],
+    repo_path: str,
+    *,
+    delimiter: str,
+    health_enabled: bool,
+    plain_text_health: bool,
+    scan_enabled: bool,
+    scan_findings: list[models.HealthFinding],
+    counts_by_rule: dict[str, int],
+) -> tuple[list[models.HealthFinding], dict[str, Any]]:
+    validating_raw = _AuditValidatingRaw(
+        handle,
+        "utf-8" if plain_text_health else "utf-8-sig",
+        chunk_size=64 * 1024 if plain_text_health else None,
+    )
+    text = io.TextIOWrapper(
+        cast(IO[bytes], validating_raw), encoding="utf-8-sig", errors="replace", newline=""
+    )
+    headers: list[str] = []
+    rows = 0
+    empty_cells: Counter[int] = Counter()
+    mismatched_rows = 0
+    truncated = False
+    warnings: list[str] = []
+    expected_cols: int | None = None
+    mismatch: models.HealthFinding | None = None
+    invalid_csv: models.HealthFinding | None = None
+    health_decode_error: UnicodeDecodeError | None = None
+    line_no = 0
+
+    def scanned_lines() -> Iterator[str]:
+        nonlocal line_no
+        for raw_line in text:
+            line_no += 1
+            if scan_enabled:
+                _audit_scan_line(repo_path, line_no, raw_line, scan_findings, counts_by_rule)
+            yield raw_line
+
+    try:
+        reader = csv.reader(scanned_lines(), delimiter=delimiter)
+        try:
+            for idx, row in enumerate(reader):
+                if health_enabled:
+                    lineno = idx + 1
+                    if expected_cols is None:
+                        expected_cols = len(row)
+                    elif mismatch is None and row and len(row) != expected_cols:
+                        mismatch = models.HealthFinding(
+                            path=repo_path,
+                            severity="error",
+                            code="csv_column_mismatch",
+                            message=(
+                                f"CSV column mismatch in {repo_path} at line {lineno}: "
+                                f"expected {expected_cols} column(s), found {len(row)}"
+                            ),
+                        )
+                if idx == 0:
+                    headers = row
+                    continue
+                if not any(cell.strip() for cell in row):
+                    continue
+                rows += 1
+                if len(row) != len(headers):
+                    mismatched_rows += 1
+                for col_i, cell in enumerate(row[: len(headers)]):
+                    if not cell.strip():
+                        empty_cells[col_i] += 1
+        except csv.Error as exc:
+            mismatched_rows += 1
+            truncated = True
+            warnings.append(f"CSV parsing stopped early: {exc}")
+            if health_enabled:
+                invalid_csv = models.HealthFinding(
+                    path=repo_path,
+                    severity="error",
+                    code="invalid_csv",
+                    message=f"malformed CSV in {repo_path}: {exc}",
+                )
+        health_decode_error = validating_raw.error
+        if scan_enabled or plain_text_health:
+            for raw_line in text:
+                line_no += 1
+                if scan_enabled:
+                    _audit_scan_line(repo_path, line_no, raw_line, scan_findings, counts_by_rule)
+        if plain_text_health:
+            health_decode_error = validating_raw.error
+    finally:
+        text.detach()
+
+    health: list[models.HealthFinding] = []
+    if (health_enabled or plain_text_health) and health_decode_error is not None:
+        health.append(_audit_invalid_utf8(repo_path, health_decode_error))
+    elif health_enabled:
+        if invalid_csv is not None:
+            health.append(invalid_csv)
+        elif mismatch is not None:
+            health.append(mismatch)
+    detail = {
+        "format": "tsv" if delimiter == "\t" else "csv",
+        "rows": rows,
+        "columnCount": len(headers),
+        "mismatchedRows": mismatched_rows,
+        "truncated": truncated,
+        "warnings": warnings,
+        "columns": [
+            {
+                "name": name,
+                "emptyCount": empty_cells.get(i, 0),
+                "emptyRatio": round(empty_cells.get(i, 0) / rows, 4) if rows else 0.0,
+            }
+            for i, name in enumerate(headers[:20])
+        ],
+    }
+    return health, detail
+
+
+def _stream_audit_text(
+    handle: IO[bytes],
+    repo_path: str,
+    *,
+    health_enabled: bool,
+    scan_enabled: bool,
+    scan_findings: list[models.HealthFinding],
+    counts_by_rule: dict[str, int],
+) -> list[models.HealthFinding]:
+    validating_raw = _AuditValidatingRaw(handle, "utf-8", chunk_size=64 * 1024)
+    text = io.TextIOWrapper(
+        cast(IO[bytes], validating_raw), encoding="utf-8", errors="replace", newline=""
+    )
+    try:
+        for line_no, raw_line in enumerate(text, start=1):
+            if scan_enabled:
+                _audit_scan_line(repo_path, line_no, raw_line, scan_findings, counts_by_rule)
+    finally:
+        text.detach()
+    if health_enabled and validating_raw.error is not None:
+        return [_audit_invalid_utf8(repo_path, validating_raw.error)]
+    return []
+
+
+def _stream_audit_json(
+    handle: IO[bytes],
+    repo_path: str,
+    *,
+    health_enabled: bool,
+    scan_enabled: bool,
+    scan_findings: list[models.HealthFinding],
+    counts_by_rule: dict[str, int],
+) -> list[models.HealthFinding]:
+    raw = handle.read()
+    if scan_enabled:
+        with io.StringIO(raw.decode("utf-8", errors="replace"), newline="") as text:
+            for line_no, raw_line in enumerate(text, start=1):
+                _audit_scan_line(repo_path, line_no, raw_line, scan_findings, counts_by_rule)
+    if not health_enabled:
+        return []
+    try:
+        json.loads(raw.decode("utf-8"))
+    except UnicodeDecodeError as exc:
+        return [_audit_invalid_utf8(repo_path, exc)]
+    except json.JSONDecodeError as exc:
+        return [
+            models.HealthFinding(
+                path=repo_path,
+                severity="error",
+                code="invalid_json",
+                message=f"invalid JSON in {repo_path}: {exc.msg} (line {exc.lineno})",
+            )
+        ]
+    return []
+
+
+def _empty_audit_profile(suffix: str) -> dict[str, Any] | None:
+    if suffix == ".jsonl":
+        return _AuditJsonlProfile().finish()
+    if suffix in {".csv", ".tsv"}:
+        return {
+            "format": suffix.lstrip("."),
+            "rows": 0,
+            "columnCount": 0,
+            "mismatchedRows": 0,
+            "truncated": False,
+            "warnings": [],
+            "columns": [],
+        }
+    return None
+
+
+def _assemble_audit_profile(file_profiles: list[dict[str, Any]]) -> dict[str, Any]:
+    total_bytes = 0
+    ext_counts: Counter[str] = Counter()
+    ext_bytes: Counter[str] = Counter()
+    total_jsonl_records = 0
+    total_jsonl_dupes = 0
+    total_est_tokens = 0
+    total_tabular_rows = 0
+    for entry in file_profiles:
+        size = int(entry["bytes"])
+        suffix = str(entry["extension"])
+        total_bytes += size
+        ext_counts[suffix] += 1
+        ext_bytes[suffix] += size
+        detail = entry.get("profile")
+        if isinstance(detail, dict):
+            if detail.get("format") == "jsonl":
+                total_jsonl_records += int(detail["records"])
+                total_jsonl_dupes += int(detail["duplicates"])
+                total_est_tokens += int(detail["estimatedTokens"])
+            else:
+                total_tabular_rows += int(detail["rows"])
+    return {
+        "fileCount": len(file_profiles),
+        "totalBytes": total_bytes,
+        "totalHuman": formatting.human_bytes(total_bytes),
+        "jsonlRecords": total_jsonl_records,
+        "jsonlDuplicates": total_jsonl_dupes,
+        "jsonlDuplicateRatio": round(total_jsonl_dupes / total_jsonl_records, 4)
+        if total_jsonl_records
+        else 0.0,
+        "estimatedTokens": total_est_tokens,
+        "tabularRows": total_tabular_rows,
+        "extensions": [
+            {
+                "extension": ext,
+                "files": ext_counts[ext],
+                "bytes": ext_bytes[ext],
+                "share": round(ext_bytes[ext] / total_bytes, 4) if total_bytes else 0.0,
+            }
+            for ext in sorted(ext_bytes, key=lambda item: (-ext_bytes[item], item))
+        ],
+        "files": file_profiles,
+    }
+
+
+def _single_pass_audit_inputs(
+    files: list[tuple[Path, str]],
+) -> tuple[list[models.HealthFinding], dict[str, Any], dict[str, Any]]:
+    health_findings: list[models.HealthFinding] = []
+    scan_findings: list[models.HealthFinding] = []
+    counts_by_rule: dict[str, int] = {}
+    file_profiles: list[dict[str, Any]] = []
+
+    for local_path, repo_path in files:
+        size = local_path.stat().st_size
+        suffix = local_path.suffix.lower()
+        health_suffix = Path(repo_path).suffix.lower()
+        profile_entry: dict[str, Any] = {
+            "path": repo_path,
+            "bytes": size,
+            "extension": suffix or "(none)",
+        }
+        if repo_path.rsplit("/", 1)[-1] == ".gitattributes":
+            health_findings.append(
+                models.HealthFinding(
+                    path=repo_path,
+                    severity="error",
+                    code="config_target",
+                    message=f"repository configuration is not an ordinary upload target: {repo_path}",
+                )
+            )
+            file_profiles.append(profile_entry)
+            continue
+
+        detail: dict[str, Any] | None = None
+        with inspector.open_bound_file(local_path, partial(local_path.open, "rb")) as handle:
+            head = handle.read(8192)
+            handle.seek(0)
+            if lfs.is_lfs_pointer(head[:512].decode("utf-8", errors="replace")):
+                health_findings.append(
+                    models.HealthFinding(
+                        path=repo_path,
+                        severity="error",
+                        code="lfs_pointer",
+                        message=f"local file looks like a Git LFS pointer: {repo_path}",
+                    )
+                )
+            if not head:
+                health_findings.append(
+                    models.HealthFinding(
+                        path=repo_path,
+                        severity="error",
+                        code="empty_file",
+                        message=f"local file is empty (0 bytes): {repo_path}",
+                    )
+                )
+                detail = _empty_audit_profile(suffix)
+            else:
+                if size > config.LARGE_FILE_WARN_BYTES:
+                    health_findings.append(
+                        models.HealthFinding(
+                            path=repo_path,
+                            severity="warning",
+                            code="large_file",
+                            message=(
+                                f"local file exceeds {formatting.human_bytes(config.LARGE_FILE_WARN_BYTES)} "
+                                f"({formatting.human_bytes(size)}) and may hit contents API limits: {repo_path}"
+                            ),
+                        )
+                    )
+                if "\\" in repo_path:
+                    health_findings.append(
+                        models.HealthFinding(
+                            path=repo_path,
+                            severity="error",
+                            code="backslash_path",
+                            message=f"path contains backslash separator: {repo_path}",
+                        )
+                    )
+
+                scan_enabled = suffix in security.TEXT_SCAN_EXTENSIONS and b"\x00" not in head
+                if suffix == ".jsonl":
+                    deep_findings, detail = _stream_audit_jsonl(
+                        handle,
+                        repo_path,
+                        health_enabled=health_suffix == ".jsonl",
+                        scan_enabled=scan_enabled,
+                        profile_enabled=True,
+                        scan_findings=scan_findings,
+                        counts_by_rule=counts_by_rule,
+                    )
+                    health_findings.extend(deep_findings)
+                elif suffix in {".csv", ".tsv"}:
+                    deep_findings, detail = _stream_audit_tabular(
+                        handle,
+                        repo_path,
+                        delimiter="\t" if suffix == ".tsv" else ",",
+                        health_enabled=health_suffix == ".csv",
+                        plain_text_health=health_suffix == ".tsv",
+                        scan_enabled=scan_enabled,
+                        scan_findings=scan_findings,
+                        counts_by_rule=counts_by_rule,
+                    )
+                    health_findings.extend(deep_findings)
+                elif suffix == ".json":
+                    health_findings.extend(
+                        _stream_audit_json(
+                            handle,
+                            repo_path,
+                            health_enabled=health_suffix == ".json",
+                            scan_enabled=scan_enabled,
+                            scan_findings=scan_findings,
+                            counts_by_rule=counts_by_rule,
+                        )
+                    )
+                elif suffix in security.TEXT_SCAN_EXTENSIONS or health_suffix in {".txt", ".md"}:
+                    health_findings.extend(
+                        _stream_audit_text(
+                            handle,
+                            repo_path,
+                            health_enabled=health_suffix in {".txt", ".md"},
+                            scan_enabled=scan_enabled,
+                            scan_findings=scan_findings,
+                            counts_by_rule=counts_by_rule,
+                        )
+                    )
+        if detail is not None:
+            profile_entry["profile"] = detail
+        file_profiles.append(profile_entry)
+
+    file_profiles.sort(key=lambda entry: str(entry["path"]))
+    scan_result = {
+        "totalFindings": len(scan_findings),
+        "countsByRule": counts_by_rule,
+        "findings": scan_findings,
+        "redactedFiles": [],
+        "applied": False,
+    }
+    return health_findings, scan_result, _assemble_audit_profile(file_profiles)
+
 
 def compute_readiness_audit(
     files: list[tuple[Path, str]],
@@ -33,18 +704,26 @@ def compute_readiness_audit(
 ) -> dict[str, Any]:
     """Run deep health check, secret/PII scan, and ML profiler to produce a 0-100 readiness score."""
 
-    resolved_health = (
-        health_findings
-        if health_findings is not None
-        else inspector.inspect_local_files(files, deep=True)
-    )
-    resolved_scan = (
-        scan_result
-        if scan_result is not None
-        else security.scan_dataset_files(files, redact=False, apply=False)
-    )
+    if (
+        health_findings is None
+        and scan_result is None
+        and profile is None
+        and _audit_fast_path_available()
+    ):
+        resolved_health, resolved_scan, resolved_profile = _single_pass_audit_inputs(files)
+    else:
+        resolved_health = (
+            health_findings
+            if health_findings is not None
+            else inspector.inspect_local_files(files, deep=True)
+        )
+        resolved_scan = (
+            scan_result
+            if scan_result is not None
+            else security.scan_dataset_files(files, redact=False, apply=False)
+        )
+        resolved_profile = profile if profile is not None else profiler.profile_dataset(files)
     scan_findings: list[models.HealthFinding] = resolved_scan["findings"]
-    resolved_profile = profile if profile is not None else profiler.profile_dataset(files)
 
     all_findings = resolved_health + scan_findings
     health_errors = sum(1 for f in resolved_health if f.severity != "warning")
@@ -244,7 +923,25 @@ def run_local_pipeline(
         active_files = refreshed
         _invalidate_caches()
 
-    for step in steps:
+    for step_index, step in enumerate(steps):
+        read_only_step = step in {"check", "stats", "audit"} or (step == "scan" and not apply)
+        has_later_read_only = False
+        if read_only_step:
+            for later_step in steps[step_index + 1 :]:
+                if later_step == "fix" or (later_step == "scan" and apply):
+                    break
+                if later_step in {"check", "stats", "audit"} or later_step == "scan":
+                    has_later_read_only = True
+                    break
+        if (
+            has_later_read_only
+            and cached_health is None
+            and cached_scan is None
+            and cached_profile is None
+            and _audit_fast_path_available()
+        ):
+            cached_health, cached_scan, cached_profile = _single_pass_audit_inputs(active_files)
+
         t0 = time.monotonic()
         detail = ""
         if step == "fix":
@@ -253,7 +950,11 @@ def run_local_pipeline(
                 _rebind()
             detail = f"{len(fixed)} file(s) {'fixed' if apply else 'would be fixed'}"
         elif step == "scan":
-            scan_res = security.scan_dataset_files(active_files, redact=apply, apply=apply)
+            scan_res = (
+                cached_scan
+                if not apply and cached_scan is not None
+                else security.scan_dataset_files(active_files, redact=apply, apply=apply)
+            )
             n = int(scan_res["totalFindings"])
             if apply and scan_res["redactedFiles"]:
                 _rebind()
@@ -263,14 +964,18 @@ def run_local_pipeline(
             if n and not apply:
                 die(f"Pipeline blocked at step 'scan': {n} secret/PII finding(s).", error=PreflightError)
         elif step == "check":
-            findings = inspector.inspect_local_files(active_files, deep=True)
+            findings = (
+                cached_health
+                if cached_health is not None
+                else inspector.inspect_local_files(active_files, deep=True)
+            )
             cached_health = findings
             errs = [f for f in findings if f.severity != "warning"]
             detail = f"{len(errs)} error(s), {len(findings) - len(errs)} warning(s)"
             if errs:
                 die(f"Pipeline blocked at step 'check': {len(errs)} preflight error(s).", error=PreflightError)
         elif step == "stats":
-            prof = profiler.profile_dataset(active_files)
+            prof = cached_profile if cached_profile is not None else profiler.profile_dataset(active_files)
             cached_profile = prof
             detail = f"{prof['fileCount']} files, {prof['totalHuman']}, {prof['jsonlRecords']} jsonl records"
         elif step == "audit":
