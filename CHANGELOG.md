@@ -2,6 +2,19 @@
 
 > 本仓库所有版本更新日志与 GitHub Release 说明统一使用**简体中文**编写，并由 `.github/workflows/publish.yml` 与 CI 测试强制校验。
 
+## 1.4.2
+
+品牌图标与 GitHub Marketplace 合规修复补丁版本：新增矢量项目 Logo 并接入中英文 README，修复 `action.yml` 描述长度超出 GitHub Marketplace 125 字符限制的问题并补齐 CI 长度门禁。
+
+### 新增
+
+- 新增矢量项目 Logo [docs/assets/icon.svg](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/docs/assets/icon.svg)（`128×128` 矢量圆角盾牌 + 堆叠数据集分片 + 校验徽章，在 `README.md` 与 `README_EN.md` 顶部以 `80×80` 居中展示，采用 PyPI 兼容直链）。
+- 在 `tests/test_wave26_v140_github_action.py` 新增 GitHub Marketplace `action.yml` `description` `< 125` 字符硬校验与 Logo 文件存在性测试。
+
+### 修复
+
+- 精简 `action.yml` 顶层 `description` 至 117 字符（满足 GitHub Marketplace `< 125` 字符校验要求），彻底解除 Action 上架阻塞。
+
 ## 1.4.1
 
 发布自动化与 GitHub Marketplace 上架就绪补丁版本：为官方复合 GitHub Action 补齐 Marketplace 元数据，升级全自动 PyPI + 简体中文 GitHub Release + 浮动 `v1` 主版本标签工作流，并建立全仓库简体中文发布说明的 CI/发版双门禁。

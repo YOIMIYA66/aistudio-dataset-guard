@@ -1,10 +1,16 @@
+<div align="center">
+
+<img src="https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/icon.svg" alt="AI Studio Dataset Guard" width="80" height="80" />
+
 # AI Studio Dataset Guard
 
-[中文](README.md) | **English**
+[中文](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/README.md) | **English**
 
 [![Codex Skill](https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/badges/codex-skill.svg)](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/SKILL.md)
 [![Baidu AI Studio](https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/badges/platform-baidu-ai-studio.svg)](#quick-start)
 [![Verified Real Files](https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/badges/guard-no-lfs-pointer-sha-256-manifest.svg)](#safety-guarantees)
+
+</div>
 
 **A safety-first CLI and Python SDK for Baidu AI Studio dataset repositories: preflight checks, deep dataset inspection, auto-fix & streaming sharding, Git LFS protection, incremental sync with resume state, cryptographic lockfiles, and manifest-authorized cleanup.**
 
@@ -87,7 +93,7 @@ Add to your dataset repository's `.pre-commit-config.yaml`:
 ```yaml
 repos:
   - repo: https://github.com/YOIMIYA66/aistudio-dataset-guard
-    rev: v1.4.1
+    rev: v1.4.2
     hooks:
       - id: aistudio-guard-check
 ```
