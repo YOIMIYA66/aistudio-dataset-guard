@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0rc2
+
+### Changed
+
+- Updated package URLs, README badges/pre-commit snippets, and SARIF `informationUri` to match the renamed repository `YOIMIYA66/aistudio-dataset-guard`.
+- Bumped package version to `1.0.0rc2` for PyPI Trusted Publishing verification.
+
 ## 1.0.0rc1
 
 First packaged release candidate. The pre-package single script is now a full-featured PyPI CLI and Python SDK with zero extra runtime dependencies beyond `requests` and strict PEP 561 typing (`mypy --strict`).

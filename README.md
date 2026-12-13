@@ -2,9 +2,9 @@
 
 **中文** | [English](README_EN.md)
 
-[![Codex Skill](https://raw.githubusercontent.com/YOIMIYA66/aistudio-real-file-upload-skill/main/docs/assets/badges/codex-skill.svg)](https://github.com/YOIMIYA66/aistudio-real-file-upload-skill/blob/main/SKILL.md)
-[![Baidu AI Studio](https://raw.githubusercontent.com/YOIMIYA66/aistudio-real-file-upload-skill/main/docs/assets/badges/platform-baidu-ai-studio.svg)](#快速开始)
-[![Verified Real Files](https://raw.githubusercontent.com/YOIMIYA66/aistudio-real-file-upload-skill/main/docs/assets/badges/guard-no-lfs-pointer-sha-256-manifest.svg)](#六项安全能力)
+[![Codex Skill](https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/badges/codex-skill.svg)](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/SKILL.md)
+[![Baidu AI Studio](https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/badges/platform-baidu-ai-studio.svg)](#快速开始)
+[![Verified Real Files](https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/badges/guard-no-lfs-pointer-sha-256-manifest.svg)](#六项安全能力)
 
 **给飞桨 AI Studio / 星河社区数据集仓库用的"安全上传守卫"：上传前预检、深度数据体检、Git LFS 防护、增量同步、加密锁文件与回执、远端浏览、Dataset Card 生成与 Python SDK。**
 
@@ -180,8 +180,8 @@ MIT
 
 ```yaml
 repos:
-  - repo: https://github.com/YOIMIYA66/aistudio-real-file-upload-skill
-    rev: v1.0.0rc1
+  - repo: https://github.com/YOIMIYA66/aistudio-dataset-guard
+    rev: v1.0.0rc2
     hooks:
       - id: aistudio-guard-check
 ```

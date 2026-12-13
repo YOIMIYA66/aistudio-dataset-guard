@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "aistudio-dataset-guard"
-version = "1.0.0rc1"
+version = "1.0.0rc2"
 description = "Safety-first dataset upload guard for Baidu AI Studio: preflight checks, Git LFS protection, post-upload pointer/size verification, incremental sync, auto-fix/split, and SHA-256 manifest-authorized cleanup."
 readme = "README.md"
 license = { text = "MIT" }
@@ -58,10 +58,10 @@ aistudio-dataset-guard = "aistudio_dataset_guard.cli:main"
 aistudio-guard = "aistudio_dataset_guard.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/YOIMIYA66/aistudio-real-file-upload-skill"
-Repository = "https://github.com/YOIMIYA66/aistudio-real-file-upload-skill"
-Issues = "https://github.com/YOIMIYA66/aistudio-real-file-upload-skill/issues"
-Changelog = "https://github.com/YOIMIYA66/aistudio-real-file-upload-skill/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/YOIMIYA66/aistudio-dataset-guard"
+Repository = "https://github.com/YOIMIYA66/aistudio-dataset-guard"
+Issues = "https://github.com/YOIMIYA66/aistudio-dataset-guard/issues"
+Changelog = "https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/CHANGELOG.md"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/aistudio_dataset_guard"]

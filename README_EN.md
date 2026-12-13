@@ -2,9 +2,9 @@
 
 [中文](README.md) | **English**
 
-[![Codex Skill](https://raw.githubusercontent.com/YOIMIYA66/aistudio-real-file-upload-skill/main/docs/assets/badges/codex-skill.svg)](https://github.com/YOIMIYA66/aistudio-real-file-upload-skill/blob/main/SKILL.md)
-[![Baidu AI Studio](https://raw.githubusercontent.com/YOIMIYA66/aistudio-real-file-upload-skill/main/docs/assets/badges/platform-baidu-ai-studio.svg)](#quick-start)
-[![Verified Real Files](https://raw.githubusercontent.com/YOIMIYA66/aistudio-real-file-upload-skill/main/docs/assets/badges/guard-no-lfs-pointer-sha-256-manifest.svg)](#safety-guarantees)
+[![Codex Skill](https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/badges/codex-skill.svg)](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/SKILL.md)
+[![Baidu AI Studio](https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/badges/platform-baidu-ai-studio.svg)](#quick-start)
+[![Verified Real Files](https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/badges/guard-no-lfs-pointer-sha-256-manifest.svg)](#safety-guarantees)
 
 **A safety-first CLI and Python SDK for Baidu AI Studio dataset repositories: preflight checks, deep dataset inspection, auto-fix & streaming sharding, Git LFS protection, incremental sync with resume state, cryptographic lockfiles, and manifest-authorized cleanup.**
 
@@ -80,8 +80,8 @@ Add to your dataset repository's `.pre-commit-config.yaml`:
 
 ```yaml
 repos:
-  - repo: https://github.com/YOIMIYA66/aistudio-real-file-upload-skill
-    rev: v1.0.0rc1
+  - repo: https://github.com/YOIMIYA66/aistudio-dataset-guard
+    rev: v1.0.0rc2
     hooks:
       - id: aistudio-guard-check
 ```

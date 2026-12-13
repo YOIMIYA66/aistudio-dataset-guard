@@ -62,7 +62,7 @@ def build_sarif_report(
                     "driver": {
                         "name": "aistudio-dataset-guard",
                         "version": tool_version or __version__,
-                        "informationUri": "https://github.com/YOIMIYA66/aistudio-real-file-upload-skill",
+                        "informationUri": "https://github.com/YOIMIYA66/aistudio-dataset-guard",
                         "rules": list(rules_by_id.values()),
                     }
                 },
