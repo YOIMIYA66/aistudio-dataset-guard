@@ -10,12 +10,11 @@
 
 Zero extra runtime dependencies beyond `requests`, 100% backwards-compatible with the legacy single-script interface and tab-separated output protocol, and strictly typed (`mypy --strict`, PEP 561 `py.typed`).
 
-## What's New in v1.3.0
+## What's New in v1.4.0
 
-- **Zero-temp-disk windowed streaming staging + telemetry**: replaces whole-batch `SpooledTemporaryFile` staging with 16 MiB bounded-memory pre-staging + prefix-verified on-demand streaming under AIMD in-flight byte budgets, exposing structured `data.telemetry` in `--json` reports.
-- **NTFS/POSIX syscall deduplication**: single-`lstat` reparse checks and recursive `os.scandir()` in `snapshot.py` cut `lstat` syscalls by ~63% while keeping every symlink, root-escape, and TOCTOU identity guard intact.
-- **Single-pass readiness audit & streaming `sample`/`fix`**: `audit` fuses health, security, and profile scanning into one streaming pass; `sample` and `fix` run in O(1) content memory with atomic temp-file replacement.
-- **Global verifiable `--cache-file` digest cache**: share one SQLite `.sqlite3`/`.db` digest cache across `lock`, `diff`, `sync`, and `upload` (CLI & `GuardClient`) so unchanged files skip re-hashing.
+- **Optional `aistudio-dataset-guard[parquet]` extra**: streaming `.parquet` inspection, profiling (`parquetRows`), secret/PII scanning, and `jsonl`/`csv`/`tsv` ↔ `parquet` conversion via `pyarrow` while keeping the core install strictly zero-extra-dependency.
+- **Zero-dependency SFT schema & multimodal media checks**: validate `openai-chat`, `sharegpt`, `alpaca`, or `auto` chat schemas (`--schema`) and verify local image/audio/video references (`--check-media`) against traversal, missing files, Git LFS pointers, empty assets, and 11 real file magic-byte headers across CLI & `GuardClient`.
+- **Official composite GitHub Action (`action.yml`)**: drop-in CI dataset gate with SARIF Code Scanning upload, optional baseline `diff`, and injection-safe sticky PR comments (see [docs/github-action.md](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/docs/github-action.md)).
 
 ## Installation
 
@@ -88,7 +87,7 @@ Add to your dataset repository's `.pre-commit-config.yaml`:
 ```yaml
 repos:
   - repo: https://github.com/YOIMIYA66/aistudio-dataset-guard
-    rev: v1.3.0
+    rev: v1.4.0
     hooks:
       - id: aistudio-guard-check
 ```

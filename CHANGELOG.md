@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.4.0
+
+Modern AI dataset & CI ecosystem release: optional `[parquet]` extra (`pyarrow`), zero-dependency SFT schema and multimodal media reference integrity validation, and an official composite GitHub Action with SARIF Code Scanning + sticky PR audit/diff comments. Backed by strict `mypy` (30 modules), `ruff`, and 389 cross-platform offline tests (zero new core runtime dependencies).
+
+### Added
+
+- Optional `aistudio-dataset-guard[parquet]` extra (`pyarrow>=14.0.0`) with dynamic `importlib` loading (`parquet_io.py`), adding row-group streaming `.parquet` deep inspection (`check --deep`, `audit`), profiling (`stats` `parquetRows` + token estimates), secret/PII scanning (`scan`), and bounded-memory atomic conversion (`convert --to parquet` and `.parquet` input) with graceful fallback when `pyarrow` is not installed.
+- Zero-dependency SFT/chat schema validation (`validators.py`, `--schema openai-chat|sharegpt|alpaca|auto`) streaming JSONL in O(1) memory with per-file finding truncation caps.
+- Zero-dependency multimodal asset reference integrity checks (`--check-media`) across top-level media fields and OpenAI Vision `image_url.url` local relative paths, detecting path traversal, missing assets, Git LFS pointers, empty files, and corrupt magic-byte headers across 11 image/audio/video formats.
+- CLI `--schema` and `--check-media` flags on `check`, `audit`, and `pipeline`, plus matching `schema=` and `check_media=` parameters on `GuardClient.check()`, `audit()`, and `run_pipeline()`.
+- Official composite GitHub Action (`action.yml`), zero-dependency PR comment & Step Summary renderer (`python -m aistudio_dataset_guard.ci_comment`), and workflow guide (`docs/github-action.md`) with injection-safe `env:`-only input passing, SARIF Code Scanning upload, and sticky PR diff/audit comments.
+
 ## 1.3.0
 
 Zero-temp-disk windowed staging, NTFS/POSIX syscall deduplication, single-pass readiness audit, streaming `sample`/`fix`, and global `--cache-file` digest reuse across `lock`, `diff`, `sync`, and `upload`. Backed by strict `mypy`, `ruff`, and 305 cross-platform offline tests.
