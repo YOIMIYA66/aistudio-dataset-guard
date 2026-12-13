@@ -8,6 +8,7 @@ import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -204,19 +205,29 @@ def _upload_staged(
                 reporters.line(f"STATE_SAVED\t{saved}")
             raise
 
-    def _parallel_one(item: tuple[str, int, int]) -> None:
+    def _parallel_one(
+        item: tuple[str, int, int], *, controller: client.AdaptiveConcurrencyController
+    ) -> None:
         repo_path, offset, size = item
-        with buf_lock:
-            snap_buf.seek(offset)
-            data = snap_buf.read(size)
-        _send(repo_path, data)
+        with controller.acquire(size):
+            with buf_lock:
+                snap_buf.seek(offset)
+                data = snap_buf.read(size)
+            _send(repo_path, data)
+        controller.on_success()
         with lock:
             _record_success(repo_path, data)
 
     if upload_workers > 1 and total > 1:
         items = [(repo_path, offsets[repo_path], upload_sizes[repo_path]) for _lp, repo_path in files]
-        with ThreadPoolExecutor(max_workers=min(upload_workers, total)) as pool:
-            list(pool.map(_parallel_one, items))
+        controller = client.AdaptiveConcurrencyController(max_workers=min(upload_workers, total))
+        gate = client._RATE_LIMIT_GATE
+        gate.register_throttle_listener(controller.on_throttle)
+        try:
+            with ThreadPoolExecutor(max_workers=min(upload_workers, total)) as pool:
+                list(pool.map(partial(_parallel_one, controller=controller), items))
+        finally:
+            gate.unregister_throttle_listener(controller.on_throttle)
     else:
         for index, (_local_path, repo_path) in enumerate(files, start=1):
             data = snap_buf.read(upload_sizes[repo_path])
@@ -240,6 +251,24 @@ def _upload_staged(
             _record_success(repo_path, data)
             del data
     return uploaded_pairs
+
+
+def _precompute_with_digest_cache(
+    files: list[tuple[Path, str]],
+    *,
+    workers: int,
+    digest_cache: receipt.LocalDigestCache,
+) -> dict[str, tuple[int, str, str]]:
+    def _hash_one(item: tuple[Path, str]) -> tuple[str, tuple[int, str, str]]:
+        local_path, repo_path = item
+        return repo_path, digest_cache.get_or_compute(local_path)
+
+    if workers > 1 and len(files) > 1:
+        with ThreadPoolExecutor(max_workers=min(workers, len(files))) as pool:
+            hashed = list(pool.map(_hash_one, files))
+    else:
+        hashed = [_hash_one(item) for item in files]
+    return dict(hashed)
 
 
 def execute_upload_batch(
@@ -279,11 +308,24 @@ def execute_upload_batch(
         else None
     )
     precomputed: dict[str, tuple[int, str, str]] = {}
+    digest_cache_path = (
+        state_file
+        if state_file is not None and state_file.suffix.lower() in receipt.SQLITE_STATE_SUFFIXES
+        else None
+    )
     need_precompute = skip_unchanged or (
         resume and upload_state is not None and bool(upload_state.get("completed"))
     )
     if need_precompute:
-        precomputed = inspector.precompute_local_digests(files, workers=workers)
+        if digest_cache_path is not None:
+            with receipt.open_digest_cache(
+                digest_cache_path, read_only=dry_run, dataset_root=dataset_root
+            ) as digest_cache:
+                precomputed = _precompute_with_digest_cache(
+                    files, workers=workers, digest_cache=digest_cache
+                )
+        else:
+            precomputed = inspector.precompute_local_digests(files, workers=workers)
     local_digests = {repo_path: value[1] for repo_path, value in precomputed.items()}
     statuses: dict[str, str] = {}
     pending: list[tuple[Path, str]] = []
@@ -418,21 +460,40 @@ def execute_upload_batch(
     upload_shas: dict[str, str] = {}
     offsets: dict[str, int] = {}
     with tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024) as snap_buf:
-        for local_path, repo_path in active:
-            offsets[repo_path] = snap_buf.tell()
-            raw = local_path.read_bytes()
-            lfs.assert_not_local_lfs_pointer(repo_path, raw)
-            if cli_output and len(raw) > config.LARGE_FILE_WARN_BYTES:
-                reporters.note(
-                    f"WARNING: {repo_path} is {len(raw)} bytes and may approach contents API limits."
+        with receipt.open_digest_cache(
+            digest_cache_path, read_only=dry_run, dataset_root=dataset_root
+        ) as digest_cache:
+            for local_path, repo_path in active:
+                offsets[repo_path] = snap_buf.tell()
+                stat_before = local_path.lstat()
+                identity_before = (
+                    stat_before.st_dev,
+                    stat_before.st_ino,
+                    stat_before.st_size,
+                    stat_before.st_mtime_ns,
+                    stat_before.st_ctime_ns,
                 )
-            snap_buf.write(raw)
-            digest = receipt.sha256_bytes(raw)
-            blob_sha = client.git_blob_sha(raw)
-            upload_sizes[repo_path] = len(raw)
-            upload_shas[repo_path] = blob_sha
-            precomputed[repo_path] = (len(raw), digest, blob_sha)
-            del raw
+                raw = local_path.read_bytes()
+                lfs.assert_not_local_lfs_pointer(repo_path, raw)
+                if cli_output and len(raw) > config.LARGE_FILE_WARN_BYTES:
+                    reporters.note(
+                        f"WARNING: {repo_path} is {len(raw)} bytes and may approach contents API limits."
+                    )
+                snap_buf.write(raw)
+                digest = receipt.sha256_bytes(raw)
+                blob_sha = client.git_blob_sha(raw)
+                upload_sizes[repo_path] = len(raw)
+                upload_shas[repo_path] = blob_sha
+                precomputed[repo_path] = (len(raw), digest, blob_sha)
+                if not dry_run:
+                    digest_cache.put(
+                        local_path,
+                        len(raw),
+                        digest,
+                        blob_sha,
+                        expected_identity=identity_before,
+                    )
+                del raw
         snap_buf.seek(0)
 
         exts = snapshot.upload_extensions(active, extensions)
