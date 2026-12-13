@@ -224,7 +224,7 @@ aistudio-guard completion bash   # 也支持 zsh / powershell
 | **弹性传输层** | `client.py`, `config.py`, `paths.py`, `exceptions.py` | HTTP 连接池、远端目录树 $O(D)$ 批量索引、AIMD 自适应并发与在途字节流控、共享 `_RateLimitGate` 429 门控、幂等 SHA-1 写入恢复与确定性退出码 |
 
 > [!TIP]
-> **v1.2.0 亮点**：长连接 SQLite WAL 断点状态 + 5 字段 `lstat` 校验的本地摘要缓存、远端目录树 $O(D)$ 批量预检/续传/校验、O(1) 内存流式体检与格式转换，以及 AIMD 自适应并发与在途字节流控。
+> **v1.3.0 亮点**：零临时盘翻倍的 16 MiB 有界内存 + 按需流式上传暂存、NTFS/POSIX 系统调用去重（`lstat` 降约 63%）、`audit` 单遍流式多访客扫描、O(1) 内存流式 `sample`/`fix`、跨 `lock`/`diff`/`sync`/`upload` 复用的全局 `--cache-file` 摘要缓存，以及 `--json` `data.telemetry` 性能遥测。
 
 完整模块契约与 `--json` Schema 请参阅 [docs/architecture.md](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/docs/architecture.md)。
 
@@ -261,7 +261,7 @@ ignore = ["*.tmp", ".DS_Store", "__pycache__/"]
 ```yaml
 repos:
   - repo: https://github.com/YOIMIYA66/aistudio-dataset-guard
-    rev: v1.2.0
+    rev: v1.3.0
     hooks:
       - id: aistudio-guard-check
 ```
