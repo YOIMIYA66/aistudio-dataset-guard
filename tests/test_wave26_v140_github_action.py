@@ -379,3 +379,21 @@ def test_action_yml_no_input_interpolation_inside_run_blocks() -> None:
 def test_action_yml_comment_marker_matches_module() -> None:
     text = ACTION_YML.read_text(encoding="utf-8")
     assert ci_comment.COMMENT_MARKER in text
+
+
+def test_action_yml_declares_marketplace_branding() -> None:
+    text = ACTION_YML.read_text(encoding="utf-8")
+    branding = "\n".join(_top_level_block(text, "branding"))
+    assert "icon: shield" in branding
+    assert "color: blue" in branding
+
+
+def test_publish_workflow_automates_github_release_and_avoids_run_interpolation() -> None:
+    publish_yml = REPO_ROOT / ".github" / "workflows" / "publish.yml"
+    text = publish_yml.read_text(encoding="utf-8")
+    assert "pypa/gh-action-pypi-publish@release/v1" in text
+    assert "github-release:" in text
+    assert "gh release create" in text
+    for block in _iter_run_blocks(text):
+        assert "${{" not in block
+
