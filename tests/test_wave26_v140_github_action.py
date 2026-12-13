@@ -379,3 +379,54 @@ def test_action_yml_no_input_interpolation_inside_run_blocks() -> None:
 def test_action_yml_comment_marker_matches_module() -> None:
     text = ACTION_YML.read_text(encoding="utf-8")
     assert ci_comment.COMMENT_MARKER in text
+
+
+def test_action_yml_declares_marketplace_branding() -> None:
+    text = ACTION_YML.read_text(encoding="utf-8")
+    branding = "\n".join(_top_level_block(text, "branding"))
+    assert "icon: shield" in branding
+    assert "color: blue" in branding
+
+
+def test_publish_workflow_automates_github_release_and_avoids_run_interpolation() -> None:
+    publish_yml = REPO_ROOT / ".github" / "workflows" / "publish.yml"
+    text = publish_yml.read_text(encoding="utf-8")
+    assert "pypa/gh-action-pypi-publish@release/v1" in text
+    assert "github-release:" in text
+    assert "gh release create" in text
+    assert "发布说明" in text
+    assert "安装 / 升级" in text
+    assert "must be written in Simplified Chinese" in text
+    for block in _iter_run_blocks(text):
+        assert "${{" not in block
+
+
+def test_changelog_uses_simplified_chinese_and_covers_current_version() -> None:
+    pyproject_text = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    ver_match = re.search(r'^version\s*=\s*"([^"]+)"', pyproject_text, re.MULTILINE)
+    assert ver_match is not None
+    current_version = ver_match.group(1)
+
+    changelog_text = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    sections = re.findall(
+        r"^##\s+([^\s]+)\s*$(.*?)(?=^##\s+|\Z)",
+        changelog_text,
+        re.MULTILINE | re.DOTALL,
+    )
+    assert sections, "CHANGELOG.md must contain at least one version section"
+
+    versions = [ver for ver, _ in sections]
+    assert current_version in versions, f"CHANGELOG.md missing section for {current_version}"
+
+    forbidden_heading = re.compile(
+        r"^###?\s+(Added|Changed|Fixed|Highlights|What's New)\s*$",
+        re.MULTILINE,
+    )
+    for ver, body in sections:
+        cjk_chars = re.findall(r"[\u4e00-\u9fff]", body)
+        assert len(cjk_chars) >= 20, f"CHANGELOG.md section {ver} must be written in Simplified Chinese"
+        assert forbidden_heading.search(body) is None, (
+            f"CHANGELOG.md section {ver} must use Chinese headings (### 新增 / ### 变更 / ### 修复)"
+        )
+
+

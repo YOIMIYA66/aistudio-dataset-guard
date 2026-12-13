@@ -1,136 +1,99 @@
-# Changelog
+# 更新日志 (Changelog)
+
+> 本仓库所有版本更新日志与 GitHub Release 说明统一使用**简体中文**编写，并由 `.github/workflows/publish.yml` 与 CI 测试强制校验。
 
 ## 1.4.0
 
-Modern AI dataset & CI ecosystem release: optional `[parquet]` extra (`pyarrow`), zero-dependency SFT schema and multimodal media reference integrity validation, and an official composite GitHub Action with SARIF Code Scanning + sticky PR audit/diff comments. Backed by strict `mypy` (30 modules), `ruff`, and 389 cross-platform offline tests (zero new core runtime dependencies).
+面向现代 LLM / 多模态数据集与 GitHub CI 生态的功能扩展版本：新增可选 `[parquet]` 扩展（`pyarrow`）、零依赖 SFT Schema 与多模态媒体引用完整性校验，以及官方复合 GitHub Action（支持 SARIF 代码扫描与可复用 PR 审计/变更评论）。保持零额外核心运行时依赖（仅依赖 `requests`），通过 `mypy --strict`（30 个模块）、`ruff` 与 389 项跨平台离线测试验证。
 
-### Added
+### 新增
 
-- Optional `aistudio-dataset-guard[parquet]` extra (`pyarrow>=14.0.0`) with dynamic `importlib` loading (`parquet_io.py`), adding row-group streaming `.parquet` deep inspection (`check --deep`, `audit`), profiling (`stats` `parquetRows` + token estimates), secret/PII scanning (`scan`), and bounded-memory atomic conversion (`convert --to parquet` and `.parquet` input) with graceful fallback when `pyarrow` is not installed.
-- Zero-dependency SFT/chat schema validation (`validators.py`, `--schema openai-chat|sharegpt|alpaca|auto`) streaming JSONL in O(1) memory with per-file finding truncation caps.
-- Zero-dependency multimodal asset reference integrity checks (`--check-media`) across top-level media fields and OpenAI Vision `image_url.url` local relative paths, detecting path traversal, missing assets, Git LFS pointers, empty files, and corrupt magic-byte headers across 11 image/audio/video formats.
-- CLI `--schema` and `--check-media` flags on `check`, `audit`, and `pipeline`, plus matching `schema=` and `check_media=` parameters on `GuardClient.check()`, `audit()`, and `run_pipeline()`.
-- Official composite GitHub Action (`action.yml`), zero-dependency PR comment & Step Summary renderer (`python -m aistudio_dataset_guard.ci_comment`), and workflow guide (`docs/github-action.md`) with injection-safe `env:`-only input passing, SARIF Code Scanning upload, and sticky PR diff/audit comments.
+- 可选 `aistudio-dataset-guard[parquet]` 扩展（`pyarrow>=14.0.0`），通过 `importlib` 动态加载（`parquet_io.py`），支持按 row-group/batch 流式执行 `.parquet` 深度体检（`check --deep`、`audit`）、画像统计（`stats` `parquetRows` 与 Token 估算）、敏感信息/PII 扫描（`scan`）以及有界内存原子格式转换（`convert --to parquet` 与 `.parquet` 输入）；未安装 `pyarrow` 时优雅降级并给出清晰安装提示。
+- 零依赖 SFT/对话 Schema 校验（`validators.py`，`--schema openai-chat|sharegpt|alpaca|auto`），O(1) 内存流式扫描 JSONL 并支持单文件告警截断上限。
+- 零依赖多模态媒体引用完整性检查（`--check-media`），覆盖顶层媒体字段与 OpenAI Vision `image_url.url` 本地相对路径，拦截路径穿越、缺失资源、Git LFS 指针、0 字节空文件以及 11 种主流图片/音频/视频格式的魔数头损坏。
+- 为 CLI 的 `check`、`audit`、`pipeline` 新增 `--schema` 与 `--check-media` 参数，并在 Python SDK（`GuardClient.check()`、`audit()`、`run_pipeline()`）提供完全对等的 `schema=` 与 `check_media=` 参数。
+- 官方复合 GitHub Action（`action.yml`）、零依赖 PR 评论与 Step Summary 渲染器（`python -m aistudio_dataset_guard.ci_comment`）以及完整使用指南（`docs/github-action.md`），采用防注入的纯 `env:` 参数传递，内置 SARIF Code Scanning 上传与吸顶式 PR 审计/变更对比评论。
 
 ## 1.3.0
 
-Zero-temp-disk windowed staging, NTFS/POSIX syscall deduplication, single-pass readiness audit, streaming `sample`/`fix`, and global `--cache-file` digest reuse across `lock`, `diff`, `sync`, and `upload`. Backed by strict `mypy`, `ruff`, and 305 cross-platform offline tests.
+零临时盘倍增窗口化暂存、NTFS/POSIX 系统调用去重、单遍流式就绪度审计、O(1) 内存流式 `sample`/`fix`，以及覆盖 `lock`、`diff`、`sync`、`upload` 的全局可验证 SQLite 摘要缓存（`--cache-file`）。通过 `mypy --strict`、`ruff` 与 305 项跨平台离线测试验证。
 
-### Added
+### 新增
 
-- Standalone verifiable SQLite digest cache (`--cache-file <path.sqlite3|.db>` in CLI and `cache_file=` in `GuardClient`) shared across `lock` (`--output`/`--verify`), `diff`, `sync`, and `upload`, enforcing `.sqlite3`/`.db` validation and dataset-root exclusion.
-- Structured upload & sync telemetry (`UploadBatchResult.telemetry`, `SyncApplyResult.telemetry`, CLI `--json` `data.telemetry`) plus AIMD throttle counters (`AdaptiveConcurrencyController.stats()`).
+- 独立可验证 SQLite 摘要缓存（CLI `--cache-file <path.sqlite3|.db>` 与 `GuardClient` `cache_file=` 参数），跨 `lock`（`--output`/`--verify`）、`diff`、`sync` 与 `upload` 复用，强制校验 `.sqlite3`/`.db` 后缀并禁止写入待上传数据集目录内。
+- 结构化上传与同步遥测数据（`UploadBatchResult.telemetry`、`SyncApplyResult.telemetry`、CLI `--json` `data.telemetry`）以及 AIMD 限流计数统计（`AdaptiveConcurrencyController.stats()`）。
 
-### Changed
+### 变更
 
-- Replaced whole-batch `tempfile.SpooledTemporaryFile` staging in `engine.py` with hybrid bounded-memory pre-staging (`STAGE_MEMORY_BUDGET_BYTES = 16 MiB`) + prefix-verified (`read_bound_prefix(1024)`) on-demand streaming under AIMD in-flight byte budgets, eliminating temporary disk doubling while preserving all pre-write TOCTOU and LFS-pointer gates.
-- Deduplicated `lstat`/`resolve` syscalls in `snapshot.py` via single-`lstat` `_is_link_or_reparse_stat()` and recursive `os.scandir()` in `iter_files()` (~63% fewer `lstat` calls and ~6.2× faster 3,000-file mocked-network upload on Windows NTFS).
-- Fused `pipeline.compute_readiness_audit()` (and consecutive read-only `run_local_pipeline()` steps) into a single-pass streaming multi-visitor scanner with a single-decode/single-hash/single-JSON-parse JSONL fast path and exact parity with standalone `check`/`scan`/`stats`.
-- Rewrote `transform.sample_dataset_file()` (2-pass O(1)-content-memory streaming with identical seed determinism) and `sanitizer.fix_dataset_files()` (streaming inspection + atomic same-directory temp-file replacement), reducing 10 MiB JSONL peak RAM to `< 1 MiB` (`0.82 MiB` / `0.04 MiB`).
+- 将 `engine.py` 中的整批 `tempfile.SpooledTemporaryFile` 暂存替换为混合有界内存预暂存（`STAGE_MEMORY_BUDGET_BYTES = 16 MiB`）+ 前缀校验（`read_bound_prefix(1024)`）按需流式读取（受 AIMD 在途字节预算约束），消除大数据集上传时的临时盘空间倍增，同时完整保留所有写前 TOCTOU 与 LFS 指针安全门禁。
+- 在 `snapshot.py` 中通过单次 `lstat` 的 `_is_link_or_reparse_stat()` 与递归 `os.scandir()` 合并 `iter_files()` 的 `lstat`/`resolve` 系统调用（Windows NTFS 上 `lstat` 调用减少 ~63%，3,000 文件模拟上传提速 ~6.2×）。
+- 将 `pipeline.compute_readiness_audit()` 及连续只读 `run_local_pipeline()` 步骤融合为单遍流式多访问器扫描（JSONL 采用单次解码/单次哈希/单次 `json.loads` 快路径），与独立 `check`/`scan`/`stats` 保持精确等价。
+- 重写 `transform.sample_dataset_file()`（两遍 O(1) 内容内存流式采样，保持相同随机种子确定性）与 `sanitizer.fix_dataset_files()`（流式体检 + 同目录临时文件原子替换），将 10 MiB JSONL 峰值内存降至 `< 1 MiB`（`0.82 MiB` / `0.04 MiB`）。
 
 ## 1.2.0
 
-Performance and scalability release: unified upload orchestration, persistent upload state, O(1)-memory streaming, and adaptive concurrency. Strict `mypy`, `ruff`, and cross-platform offline tests remain green.
+大规模性能与可扩展性升级版本：统一上传执行引擎、长连接 SQLite WAL 状态会话、O(1) 内存流式处理与 AIMD 自适应并发流控。通过 `mypy --strict`、`ruff` 与 269 项跨平台离线测试验证。
 
-### Added
+### 新增
 
-- Unified snapshot-bound upload & sync execution engine (`engine.py`) shared by the CLI and `GuardClient`, eliminating ~780 lines of duplicated orchestration.
-- Persistent single-connection SQLite WAL upload state session (`receipt.open_upload_state_writer()`) with sidecar-free read-only loads (`?mode=ro&immutable=1` / crash-recovery `?mode=ro`) and a dataset-root exclusion guard (210× faster 3,000-file state persistence vs JSON).
-- Remote directory-tree index (`client.list_repo_tree_index()`) and $O(D)$ batch fast paths across `preflight_upload_targets`, `resolve_resumed_skips`, and `verify_files` (with safe per-file fallback and parallel single-pass local digest reuse via `inspector.precompute_local_digests()`).
-- Verifiable local SQLite digest cache (`receipt.LocalDigestCache` / `open_digest_cache()`) inside `.sqlite3`/`.db` state databases, strictly checked against the 5-field `lstat` identity `(dev, ino, size, mtime_ns, ctime_ns)` stored as `TEXT` for unsigned 64-bit NTFS/ReFS safety; symlink-safe and TOCTOU-guarded.
-- AIMD adaptive concurrency controller with a 64 MiB default in-flight byte budget (`client.AdaptiveConcurrencyController`), coupled to `_RateLimitGate` 429 throttle events.
+- 统一快照绑定上传与同步执行引擎（`engine.py`），供 CLI 与 `GuardClient` 共用，削减 ~780 行重复编排逻辑。
+- 长连接线程安全 SQLite WAL 上传状态会话（`receipt.open_upload_state_writer()`），支持无 sidecar 只读加载（`?mode=ro&immutable=1` / 崩溃恢复 `?mode=ro`）与数据集目录隔离保护（3,000 文件断点持久化较 JSON 提速 210×）。
+- 远端目录树批量索引（`client.list_repo_tree_index()`）与 $O(D)$ 批量快路径，覆盖 `preflight_upload_targets`、`resolve_resumed_skips` 与 `verify_files`（保留单文件透明回退，并结合 `inspector.precompute_local_digests()` 实现并行单遍本地哈希复用）。
+- 可验证本地 SQLite 摘要缓存（`receipt.LocalDigestCache` / `open_digest_cache()`），内嵌于 `.sqlite3`/`.db` 状态库中，严格核验 5 字段 `lstat` 身份 `(dev, ino, size, mtime_ns, ctime_ns)`（以 `TEXT` 存储以兼容无符号 64 位 NTFS/ReFS `st_ino`），拒接符号链接并防止 TOCTOU 缓存投毒。
+- AIMD 自适应并发控制器（`client.AdaptiveConcurrencyController`，默认 `64 MiB` 在途字节预算），联动共享 `_RateLimitGate` 响应 HTTP 429 限流事件。
 
-### Changed
+### 变更
 
-- Rewrote `inspector.inspect_local_files(..., deep=True)` and `transform.convert_dataset_file()` to true O(1)-memory streaming (`open_bound_file` with pre-close `fstat`/`st_ctime_ns`/`samestat` drift checks, file-level UTF-8 byte offsets, CSV UTF-8 precedence, and atomic same-directory temp-file commits; < 0.1 MiB peak memory on 10 MiB JSONL).
-- Updated `README.md` diagram URLs to PyPI-safe `raw.githubusercontent.com` URLs so both GitHub and PyPI render the Archify diagrams cleanly.
+- 将 `inspector.inspect_local_files(..., deep=True)` 与 `transform.convert_dataset_file()` 重写为纯 O(1) 内存流式实现（基于 `open_bound_file`，保留关闭前 `fstat`/`st_ctime_ns`/`samestat` 漂移检查、文件级 UTF-8 字节偏移、CSV UTF-8 优先与同目录临时文件原子提交；10 MiB JSONL 峰值内存 `< 0.1 MiB`）。
+- 将 `README.md` 中的架构图链接更新为 PyPI 兼容的 `raw.githubusercontent.com` 地址，确保 GitHub 与 PyPI 均能稳定渲染 Archify 图表。
 
 ## 1.0.0
 
-First stable production release, verified end-to-end against live Baidu AI Studio repositories and backed by strict `mypy`, `ruff`, and 226+ cross-platform offline tests.
+首个正式生产版本，已完成百度飞桨 AI Studio 真实数据集仓库端到端实测验证，并通过 `mypy --strict`、`ruff` 与 226+ 项跨平台离线测试门禁。
 
-### Added
+### 新增
 
-- Optional zero-dependency SQLite WAL upload resume backend (`--state-file progress.sqlite3` / `.db`) with O(1) single-row commits for large datasets (default JSON backend preserved).
-- `lfs.assert_not_local_lfs_pointer()` pre-write batch guard across all four upload paths (CLI `upload`, CLI `sync --apply`, SDK `upload`, SDK `sync(apply=True)`).
-- `lfs.assert_no_blocking_lfs_rules()` `.gitattributes` LFS preflight guard before `sync --apply` (CLI & SDK).
-- `inspector.resolve_resumed_skips()` remote Git blob verification for `--resume` candidates so missing or drifted remote files are never silently skipped.
-- `python -m mypy` (`strict = true`) CI gate across Ubuntu and Windows matrices.
+- 可选零依赖 SQLite WAL 断点续传状态后端（`--state-file progress.sqlite3` / `.db`），针对大规模数据集提供 O(1) 单行提交（完整保留默认 JSON 后端）。
+- `lfs.assert_not_local_lfs_pointer()` 写前批量拦截守卫，覆盖 CLI `upload`、CLI `sync --apply`、SDK `upload` 与 SDK `sync(apply=True)` 四条写入路径。
+- `lfs.assert_no_blocking_lfs_rules()` 写前 `.gitattributes` LFS 规则预检，覆盖 CLI 与 SDK 的 `sync --apply`。
+- `inspector.resolve_resumed_skips()` 断点续传远端 Git blob 一致性核验，避免远端缺失或漂移文件被静默跳过。
+- Ubuntu 与 Windows 测试矩阵全面接入 `python -m mypy`（`strict = true`）CI 门禁。
 
-### Changed
+### 变更
 
-- Strict post-upload verification (`verifier.verify_file` & `inspector.verify_files`) now enforces exact remote Git blob SHA matching in addition to size, `is_lfs=False`, and pointer checks; verification failures evict affected entries from resume state `completed` into `failed`.
-- Post-upload `--receipt` generation (`receipt.build_receipt(..., precomputed=...)`) hashes the exact sent snapshot bytes rather than re-reading from disk after upload.
-- Expanded `snapshot.DEFAULT_LFS_EXTENSIONS` to include `.tsv` and `.txt` to match Baidu AI Studio's default `.gitattributes` LFS rules.
-- Updated `sample` and `split` to preserve RFC-4180 quoted multi-line CSV/TSV fields and clean up partial shards on mid-stream errors; raised platform-safe 64 MiB `csv.field_size_limit` (`config.ensure_csv_field_size_limit()`).
-- Hardened `scan --redact --apply` to preserve original line endings and refuse lossy UTF-8 rewrites; `init-card` now marks unexecuted verification checks honestly as `pending` and redacts/truncates sample records.
-- Made `pull` stage downloads in temp files and commit atomically only after all files pass LFS and SHA checks, inspecting only the first 1 KiB for LFS pointers.
-- Reordered default `pipeline` steps to run `card` before `lock`, refreshed file inventory after `card --apply`, excluded target lockfiles from themselves, and cached `check`/`scan`/`stats` into `audit`.
-- Clarified `doctor` endpoint reachability status (`reachable (HTTP <status>)`) and polished `README.md`.
+- 强化上传后校验（`verifier.verify_file` 与 `inspector.verify_files`），除大小、`is_lfs=False` 与非指针正文外强制核对精确远端 Git blob SHA；校验失败项自动从断点续传 `completed` 驱逐至 `failed`。
+- 上传后 `--receipt` 生成（`receipt.build_receipt(..., precomputed=...)`）直接哈希实际发送的快照字节，不再于上传完成后二次读盘。
+- 将 `snapshot.DEFAULT_LFS_EXTENSIONS` 扩展至包含 `.tsv` 与 `.txt`，对齐百度飞桨 AI Studio 默认 `.gitattributes` LFS 规则。
+- 升级 `sample` 与 `split` 以完整保留 RFC-4180 多行引号 CSV/TSV 字段并在流式出错时清理残片；通过 `config.ensure_csv_field_size_limit()` 提升跨平台安全的 64 MiB `csv.field_size_limit`。
+- 加固 `scan --redact --apply` 以保留原文件换行符并拒绝有损 UTF-8 重写；`init-card` 将未执行的校验项诚实标注为 `pending` 并对样本记录自动脱敏/截断。
+- 将 `pull` 改造为临时文件暂存，仅检查前 1 KiB 拦截 LFS 指针，全部文件通过 SHA 校验后再原子提交。
+- 调整 `pipeline` 默认执行顺序为先 `card` 后 `lock`，在 `card --apply` 后刷新文件清单、排除目标锁文件自身，并将 `check`/`scan`/`stats` 结果缓存复用至 `audit`。
+- 明确 `doctor` 端点可达性状态输出（`reachable (HTTP <status>)`），并优化完善 `README.md`。
 
 ## 1.0.0rc2
 
-### Changed
+### 变更
 
-- Updated package URLs, README badges/pre-commit snippets, and SARIF `informationUri` to match the renamed repository `YOIMIYA66/aistudio-dataset-guard`.
-- Bumped package version to `1.0.0rc2` for PyPI Trusted Publishing verification.
+- 更新包元信息 URL、README 徽章/pre-commit 示例与 SARIF `informationUri`，对齐更名后的仓库 `YOIMIYA66/aistudio-dataset-guard`。
+- 将包版本递增至 `1.0.0rc2` 以完成 PyPI Trusted Publishing 实发验证。
 
 ## 1.0.0rc1
 
-First packaged release candidate. The pre-package single script is now a full-featured PyPI CLI and Python SDK with zero extra runtime dependencies beyond `requests` and strict PEP 561 typing (`mypy --strict`).
+首个打包发布的候选版本。原有的单脚本工具升级为完整 PyPI CLI 与 Python SDK，仅依赖 `requests`（零额外运行时依赖），具备严格 PEP 561 类型标注（`mypy --strict`）。
 
-### Added
+### 新增
 
-- `src/` package layout with modular architecture: `client`, `paths`, `snapshot`,
-  `lfs`, `manifest`, `verifier`, `cleanup`, `inspector`, `ignore`, `receipt`,
-  `sanitizer`, `formatting`, `sdk`, `reporters`, `models`, `config`, `exceptions`,
-  `lifecycle`, `pipeline`, `profiler`, `sarif`, `security`, `transform`, `cli`.
-- Public Python SDK (`GuardClient`, `load_project_config`, `build_receipt`,
-  `verify_against_lock`, `verify_remote_against_lock`, `fix_dataset_files`,
-  `split_dataset_file`, `load_upload_state`, `save_upload_state`) exported from
-  `aistudio_dataset_guard`.
-- Project-level configuration auto-discovery (`.aistudio-guard.toml`,
-  `aistudio-guard.toml`, or `[tool.aistudio-guard]` in `pyproject.toml`, with a
-  zero-dependency TOML fallback for Python 3.9/3.10).
-- `.guardignore` and repeatable `--exclude` glob filtering across `check`, `fix`,
-  `upload`, `sync`, `verify`, and `lock`.
-- 22 Subcommands:
-  - `audit` (all-in-one 0-100 Dataset Readiness Score combining deep health, secret/PII scan, and ML profiling, with zero-dependency self-contained `--html` and `--sarif` export).
-  - `pipeline` (declarative fail-fast local dataset preparation runner chaining `fix,scan,check,stats,audit,lock,card` in one command).
-  - `filter` (atomic streaming JSONL LLM corpus filter supporting safe in-place `--force`, min/max char bounds, required schema keys, invalid-line isolation, and case/punctuation/whitespace-normalized near-deduplication).
-  - `init` (scaffold starter `.aistudio-guard.toml` and `.guardignore`).
-  - `check` (read-only preflight + `--deep` dataset health inspection including CSV column consistency, JSONL exact duplicate detection, BOM/CRLF warnings, `--sarif` 2.1.0 output for GitHub Code Scanning, `--fail-on-warning`, and `--format table`).
-  - `scan` (zero-dependency O(1)-memory streaming secret & PII scanner/redactor with 10 built-in rules: full multi-line PEM private key blocks, GitHub/AWS/Google/Slack/JWT/OpenAI/Anthropic/HF keys, emails, phones, and checksum-verified China ID cards, with atomic `--redact --apply` and `--sarif`).
-  - `convert` (zero-dependency converter across JSONL, JSON, CSV, TSV, OpenAI chat JSONL, and ShareGPT JSONL with atomic output writes).
-  - `sample` (deterministic seed-based sampler and one-command train/val splitter for JSONL, CSV, and TSV).
-  - `stats` (zero-dependency streaming ML dataset profiler: JSONL record/duplicate/percentile/CJK-aware token estimation, CSV/TSV column null rates, Markdown & table output).
-  - `fix` (dry-run by default; `--apply` atomically strips UTF-8 BOM, normalizes CRLF to LF, removes blank lines and optional `--dedupe-jsonl` duplicates safely in binary mode).
-  - `split` (zero-dependency streaming splitter for oversized `.jsonl`, `.csv`, and `.tsv` files by `--max-lines` or `--max-mb`, preserving CSV/TSV headers on every shard).
-  - `upload` (preflight → TOCTOU snapshot → offset-indexed concurrent upload → verify, with `--skip-unchanged`, `--state-file` / `--resume` crash-safe atomic state persistence, `--workers`, `--upload-workers`, `--branch`, `--exclude`, and `--receipt`).
-  - `sync` (Terraform-style `ADD / UPDATE / SKIP / REMOTE_ONLY` diff plan with `--format table`, atomic TOCTOU snapshot isolation, `--upload-workers`, `--apply`, and `--receipt`).
-  - `pull` (guarded incremental remote dataset pull with LFS-pointer blocking, same-origin credential-safe `download_url` fetching, collision-free atomic temp writes, symlink-escape blocking, `as_completed` concurrent progress + ETA, and Git blob SHA-1 verification).
-  - `diff` (parallel-hashed comparison of any two dataset directories or `dataset.lock.json` snapshots with signed byte deltas).
-  - `ls` (list remote dataset files and Git blob SHAs with `--prefix` and `--format table`).
-  - `verify` (concurrent post-hoc audit of remote files and `.gitattributes`).
-  - `lock` (generate and verify cryptographic `dataset.lock.json` files using single-pass O(1)-memory streaming dual hashing with `--workers`, locally or zero-download against remote repositories via `--remote`).
-  - `clean` (manifest-authorized prefix and backslash cleanup).
-  - `init-card` (automated Dataset Card `README.md` generator with real file inventory and sample schema detection).
-  - `doctor` (environment, config, token, endpoint, and optional `--repo-id` probe).
-  - `completion` (`bash`, `zsh`, and `powershell` completion scripts).
-- Native `.pre-commit-hooks.yaml` for running `aistudio-guard check --deep` and `fix --apply` in Git pre-commit workflows.
-- High-concurrency & resilience networking:
-  - `HTTPAdapter` connection pooling (`pool_maxsize=32`), connect/read timeout splitting (`(min(15s, timeout), timeout)`), bounded jittered exponential backoff, and thread-safe shared `_RateLimitGate` so one worker's `HTTP 429` pauses sibling workers.
-  - RFC 7231 HTTP-date & numeric `Retry-After` parsing with `nan`/`inf` rejection, strict JSON-dict payload validation, and cyclic directory traversal protection in `list_repo_file_entries()`.
-  - Adaptive write retry with idempotent Git blob SHA-1 recovery and O(1)-memory streaming `git_blob_sha_file()` / `dual_hash_file()`.
-- Security boundary hardening:
-  - Conflict-aware transactional rollback of `.gitattributes` (skips rollback on `HTTP 409`/`422` to avoid clobbering concurrent commits) and UTF-8 BOM + quoted-pattern LFS rule matching.
-  - Constant-time `hmac.compare_digest()` manifest verification, 16 MiB manifest DoS cap, and symlink rejection across manifest, lockfile, upload state, pull, fix, redact, and transform operations.
-  - Mandatory secret redaction across human stdout, stderr, and JSON `errors`.
-- Policy-as-Code quality gates in `.aistudio-guard.toml` (`fail_on_warning`, `min_audit_score`, `upload_workers`), structured `--json` `Report.data` payloads across analytical subcommands, and CLI subcommand typo suggestions (`difflib`).
-- Full `GuardClient` Python SDK parity, `SECURITY.md`, `CONTRIBUTING.md`, `docs/architecture.md`, opt-in `@pytest.mark.live` integration test fixture, and bilingual documentation (`README.md` + `README_EN.md`).
+- 模块化 `src/` 包结构：`client`、`paths`、`snapshot`、`lfs`、`manifest`、`verifier`、`cleanup`、`inspector`、`ignore`、`receipt`、`sanitizer`、`formatting`、`sdk`、`reporters`、`models`、`config`、`exceptions`、`lifecycle`、`pipeline`、`profiler`、`sarif`、`security`、`transform`、`cli`。
+- 公开 Python SDK（`GuardClient`、`load_project_config`、`build_receipt`、`verify_against_lock`、`verify_remote_against_lock`、`fix_dataset_files`、`split_dataset_file`、`load_upload_state`、`save_upload_state`）。
+- 项目级配置自动发现（`.aistudio-guard.toml`、`aistudio-guard.toml` 或 `pyproject.toml` 的 `[tool.aistudio-guard]`，并为 Python 3.9/3.10 提供零依赖 TOML 解析回退）。
+- 覆盖 `check`、`fix`、`upload`、`sync`、`verify`、`lock` 的 `.guardignore` 与可重复 `--exclude` 过滤规则。
+- 22 个核心子命令：`audit`、`pipeline`、`filter`、`init`、`check`、`scan`、`convert`、`sample`、`stats`、`fix`、`split`、`upload`、`sync`、`pull`、`diff`、`ls`、`verify`、`lock`、`clean`、`init-card`、`doctor`、`completion`。
+- 原生 `.pre-commit-hooks.yaml`，支持在 Git pre-commit 阶段自动运行 `aistudio-guard check --deep` 与 `fix --apply`。
+- 高并发网络韧性：`HTTPAdapter` 连接池、连接/读取超时拆分、有界抖动指数退避、线程安全共享 `_RateLimitGate` 429 门控、RFC 7231 `Retry-After` 解析、目录遍历环路保护与幂等 Git blob SHA-1 写入恢复。
+- 端到端安全边界：冲突感知的 `.gitattributes` 事务回滚、恒定时间 `hmac.compare_digest()` 清单校验、16 MiB 清单上限、全链路符号链接拒绝与强制敏感凭证脱敏。
+- Policy-as-Code 质量门禁（`.aistudio-guard.toml`）、结构化 `--json` `Report.data` 输出、CLI 子命令拼写纠错、`GuardClient` SDK 对等能力、`SECURITY.md`、`CONTRIBUTING.md`、`docs/architecture.md`、`@pytest.mark.live` 联调测试及中英双语 README。
 
-### Changed
+### 变更
 
-- `scripts/upload_real_files.py` is now a thin compatibility shim; all legacy flags
-  and the tab-separated output protocol are unchanged.
-- Documentation (`README.md`, `README_EN.md`) uses PyPI-safe absolute asset URLs.
+- `scripts/upload_real_files.py` 保留为轻量兼容层，原有命令行参数与 TAB 分隔输出协议保持 100% 兼容。
+- 文档（`README.md`、`README_EN.md`）改用 PyPI 兼容的绝对资源链接。
