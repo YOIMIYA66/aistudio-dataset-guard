@@ -414,3 +414,38 @@ def test_parallel_engine_uses_controller_and_always_unregisters(
     if not fail_upload:
         assert controllers[0].success_streak == 2
     assert set(gate._throttle_listeners) == listeners_before
+
+
+def test_digest_cache_handles_unsigned_64bit_inode_and_dev(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "big_ino.bin"
+    target.write_bytes(b"ntfs high-bit inode payload")
+    db_path = tmp_path / "cache.sqlite3"
+    real_lstat = Path.lstat
+    high_ino = (1 << 63) + 123456789
+    high_dev = (1 << 63) + 99
+
+    class _FakeStat:
+        def __init__(self, st: Any) -> None:
+            self.st_dev = high_dev
+            self.st_ino = high_ino
+            self.st_size = st.st_size
+            self.st_mtime_ns = st.st_mtime_ns
+            self.st_ctime_ns = st.st_ctime_ns
+            self.st_mode = st.st_mode
+
+    def fake_lstat(self: Path) -> Any:
+        st = real_lstat(self)
+        return _FakeStat(st) if self == target else st
+
+    monkeypatch.setattr(Path, "lstat", fake_lstat)
+
+    with receipt.open_digest_cache(db_path) as cache:
+        first = cache.get_or_compute(target)
+        assert cache.misses == 1 and cache.hits == 0
+
+    with receipt.open_digest_cache(db_path) as cache:
+        second = cache.get_or_compute(target)
+        assert second == first
+        assert cache.hits == 1 and cache.misses == 0
