@@ -307,11 +307,11 @@ def _connect_state_db(resolved: Path, *, check_same_thread: bool = True) -> sqli
         """
         CREATE TABLE IF NOT EXISTS digest_cache (
             path TEXT PRIMARY KEY,
-            dev INTEGER NOT NULL,
-            ino INTEGER NOT NULL,
+            dev TEXT NOT NULL,
+            ino TEXT NOT NULL,
             size INTEGER NOT NULL,
-            mtime_ns INTEGER NOT NULL,
-            ctime_ns INTEGER NOT NULL,
+            mtime_ns TEXT NOT NULL,
+            ctime_ns TEXT NOT NULL,
             sha256 TEXT NOT NULL,
             git_blob_sha TEXT NOT NULL
         )
@@ -471,7 +471,19 @@ class LocalDigestCache:
         with self._lock:
             if self.read_only or self._conn is None or not self._pending:
                 return
-            rows = [(path, *entry) for path, entry in self._pending.items()]
+            rows = [
+                (
+                    path,
+                    str(entry[0]),
+                    str(entry[1]),
+                    entry[2],
+                    str(entry[3]),
+                    str(entry[4]),
+                    entry[5],
+                    entry[6],
+                )
+                for path, entry in self._pending.items()
+            ]
             try:
                 with self._conn:
                     self._conn.executemany(
