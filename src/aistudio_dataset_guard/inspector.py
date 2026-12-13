@@ -22,6 +22,7 @@ from . import (
     formatting,
     lfs,
     models,
+    parquet_io,
     paths,
     receipt,
     security,
@@ -358,6 +359,8 @@ def inspect_local_files(
             findings.extend(_inspect_csv(local_path, repo_path))
         elif ext == ".json":
             findings.extend(_inspect_json(local_path, repo_path))
+        elif ext == ".parquet":
+            findings.extend(parquet_io.inspect_parquet_file(local_path, repo_path))
         elif ext in TEXT_EXTENSIONS:
             findings.extend(_inspect_plain_text(local_path, repo_path))
     if schema is not None:

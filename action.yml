@@ -127,7 +127,7 @@ runs:
         GUARD_HTML: ${{ inputs.html-file }}
         GUARD_EXCLUDE: ${{ inputs.exclude }}
       run: |
-        set -uo pipefail
+        set +e -uo pipefail
         work="${RUNNER_TEMP:-/tmp}"
         audit_json="${work}/aistudio-guard-audit.json"
         diff_json="${work}/aistudio-guard-diff.json"
@@ -159,10 +159,12 @@ runs:
           ${capability_args[@]+"${capability_args[@]}"} \
           > "${audit_json}" 2> "${work}/aistudio-guard-audit.err" || audit_status=$?
 
+        diff_status=1
         if [[ -n "${GUARD_BASELINE}" ]]; then
+          diff_status=0
           aistudio-guard diff "${GUARD_BASELINE}" "${GUARD_PATH}" --json \
             ${exclude_args[@]+"${exclude_args[@]}"} \
-            > "${diff_json}" 2> "${work}/aistudio-guard-diff.err" || true
+            > "${diff_json}" 2> "${work}/aistudio-guard-diff.err" || diff_status=$?
         fi
 
         if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
@@ -171,7 +173,7 @@ runs:
         fi
 
         comment_args=(--audit-json "${audit_json}" --dataset-path "${GUARD_PATH}" --output-markdown "${summary_md}")
-        if [[ -s "${diff_json}" ]]; then
+        if [[ "${diff_status}" -eq 0 && -s "${diff_json}" ]]; then
           comment_args+=(--diff-json "${diff_json}")
         fi
         if [[ -n "${GITHUB_OUTPUT:-}" ]]; then

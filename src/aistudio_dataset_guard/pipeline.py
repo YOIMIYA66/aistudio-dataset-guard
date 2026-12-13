@@ -24,6 +24,7 @@ from . import (
     inspector,
     lfs,
     models,
+    parquet_io,
     paths,
     profiler,
     receipt,
@@ -606,6 +607,7 @@ def _assemble_audit_profile(file_profiles: list[dict[str, Any]]) -> dict[str, An
     total_jsonl_dupes = 0
     total_est_tokens = 0
     total_tabular_rows = 0
+    total_parquet_rows = 0
     for entry in file_profiles:
         size = int(entry["bytes"])
         suffix = str(entry["extension"])
@@ -614,10 +616,14 @@ def _assemble_audit_profile(file_profiles: list[dict[str, Any]]) -> dict[str, An
         ext_bytes[suffix] += size
         detail = entry.get("profile")
         if isinstance(detail, dict):
-            if detail.get("format") == "jsonl":
+            fmt = detail.get("format")
+            if fmt == "jsonl":
                 total_jsonl_records += int(detail["records"])
                 total_jsonl_dupes += int(detail["duplicates"])
                 total_est_tokens += int(detail["estimatedTokens"])
+            elif fmt == "parquet":
+                total_parquet_rows += int(detail["rows"])
+                total_est_tokens += int(detail.get("estimatedTokens", 0))
             else:
                 total_tabular_rows += int(detail["rows"])
     return {
@@ -631,6 +637,7 @@ def _assemble_audit_profile(file_profiles: list[dict[str, Any]]) -> dict[str, An
         else 0.0,
         "estimatedTokens": total_est_tokens,
         "tabularRows": total_tabular_rows,
+        "parquetRows": total_parquet_rows,
         "extensions": [
             {
                 "extension": ext,
@@ -754,6 +761,24 @@ def _single_pass_audit_inputs(
                             counts_by_rule=counts_by_rule,
                         )
                     )
+                elif suffix == ".parquet":
+                    if health_suffix == ".parquet":
+                        health_findings.extend(
+                            parquet_io.inspect_parquet_file(local_path, repo_path)
+                        )
+                    if parquet_io.has_pyarrow():
+                        for row_no, col_name, text_val in parquet_io.iter_parquet_text_values(
+                            local_path
+                        ):
+                            security._record_rule_matches(
+                                scan_findings,
+                                counts_by_rule,
+                                repo_path,
+                                f"row {row_no} ({col_name})",
+                                text_val,
+                                security.DEFAULT_RULES,
+                            )
+                        detail = parquet_io.profile_parquet_file(local_path)
                 elif suffix in security.TEXT_SCAN_EXTENSIONS or health_suffix in {".txt", ".md"}:
                     health_findings.extend(
                         _stream_audit_text(

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib.util
 from collections.abc import Iterator
+from contextlib import AbstractContextManager
 from importlib import import_module
 from pathlib import Path
 from typing import IO, Any
@@ -60,8 +61,16 @@ def inspect_parquet_file(local_path: Path, repo_path: str) -> list[models.Health
         ]
 
     _, pq = require_pyarrow()
+    from . import snapshot
+    from .inspector import open_bound_file
+
     try:
-        with local_path.open("rb") as handle:
+        ctx: AbstractContextManager[IO[Any]]
+        if snapshot.bound_file_size(local_path) is not None:
+            ctx = open_bound_file(local_path, lambda: local_path.open("rb"))
+        else:
+            ctx = local_path.open("rb")
+        with ctx as handle:
             parquet_file = pq.ParquetFile(handle)
             num_rows = int(parquet_file.metadata.num_rows)
             _ = parquet_file.schema_arrow
@@ -76,6 +85,8 @@ def inspect_parquet_file(local_path: Path, repo_path: str) -> list[models.Health
                 ]
             for row_group in range(parquet_file.num_row_groups):
                 _ = parquet_file.read_row_group(row_group)
+    except (GuardError, SystemExit):
+        raise
     except Exception as exc:
         return [
             models.HealthFinding(
@@ -121,14 +132,15 @@ def _profile_open_parquet(pq: Any, handle: IO[Any]) -> dict[str, Any]:
     null_counts = [0] * len(column_names)
     est_tokens = 0
 
-    for batch in parquet_file.iter_batches(batch_size=_PROFILE_BATCH_SIZE, columns=column_names):
-        for idx, name in enumerate(column_names):
-            column = batch.column(idx)
-            null_counts[idx] += int(column.null_count)
-            if name in string_names:
-                for value in column.to_pylist():
-                    if isinstance(value, str):
-                        est_tokens += _estimate_tokens(value)
+    if column_names:
+        for batch in parquet_file.iter_batches(batch_size=_PROFILE_BATCH_SIZE, columns=column_names):
+            for idx, name in enumerate(column_names):
+                column = batch.column(idx)
+                null_counts[idx] += int(column.null_count)
+                if name in string_names:
+                    for value in column.to_pylist():
+                        if isinstance(value, str):
+                            est_tokens += _estimate_tokens(value)
 
     columns = [
         {
@@ -163,6 +175,8 @@ def iter_parquet_text_values(
         with local_path.open("rb") as handle:
             parquet_file = pq.ParquetFile(handle)
             string_cols = _string_columns(parquet_file.schema_arrow)
+            if not string_cols:
+                return
             for batch in parquet_file.iter_batches(batch_size=batch_size, columns=string_cols):
                 values_by_col = [batch.column(idx).to_pylist() for idx in range(len(string_cols))]
                 for row_idx in range(batch.num_rows):
