@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -536,3 +537,81 @@ def test_single_shared_cache_reused_across_lock_diff_and_sync(
     _patch_remote(monkeypatch, remote)
     cli.main(["sync", str(ds), "--repo-id", "Owner/repo", "--cache-file", str(cache_path)])
     assert dual_calls == [] and git_blob_calls == []
+
+
+def test_upload_and_sync_apply_cache_file_and_json_telemetry(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    ds = _make_dataset(tmp_path / "ds", {"a.jsonl": b'{"id":1}\n', "b.jsonl": b'{"id":2}\n'})
+    cache_path = tmp_path / "shared.sqlite3"
+    remote_blobs: dict[str, bytes] = {}
+
+    monkeypatch.setenv("AISTUDIO_ACCESS_TOKEN", "wave23-token")
+    monkeypatch.setattr(
+        client,
+        "get_contents",
+        lambda _r, rp, _t, **_kw: (
+            {"sha": client.git_blob_sha(remote_blobs[rp]), "size": len(remote_blobs[rp]), "is_lfs": False}
+            if rp in remote_blobs
+            else None
+        ),
+    )
+    monkeypatch.setattr(
+        client,
+        "list_repo_file_entries",
+        lambda *_a, **_kw: [
+            {"path": rp, "sha": client.git_blob_sha(raw)} for rp, raw in sorted(remote_blobs.items())
+        ],
+    )
+    monkeypatch.setattr(
+        client,
+        "write_file",
+        lambda _r, rp, data, *_a, **_kw: remote_blobs.__setitem__(rp, data),
+    )
+
+    cli.main(
+        [
+            "upload",
+            str(ds),
+            "--repo-id",
+            "Owner/repo",
+            "--cache-file",
+            str(cache_path),
+            "--json",
+        ]
+    )
+    upload_report = json.loads(capsys.readouterr().out)
+    assert upload_report["status"] == "ok"
+    telemetry = upload_report["data"]["telemetry"]
+    assert telemetry["uploadedFiles"] == 2
+    assert telemetry["stagedInMemoryFiles"] == 2
+    assert telemetry["streamedOnDemandFiles"] == 0
+
+    dual_calls = _count_dual_hash(monkeypatch)
+    guard = sdk.GuardClient(repo_id="Owner/repo", token="wave23-token")
+    uploaded_again = guard.upload(
+        ds, skip_unchanged=True, verify_after=False, cache_file=cache_path
+    )
+    assert uploaded_again == []
+    assert dual_calls == []
+
+    (ds / "c.jsonl").write_bytes(b'{"id":3}\n')
+    cli.main(
+        [
+            "sync",
+            str(ds),
+            "--repo-id",
+            "Owner/repo",
+            "--apply",
+            "--cache-file",
+            str(cache_path),
+            "--json",
+        ]
+    )
+    sync_report = json.loads(capsys.readouterr().out)
+    assert sync_report["status"] == "ok"
+    assert sync_report["data"]["telemetry"]["uploadedFiles"] == 1
+    assert "c.jsonl" in remote_blobs
+

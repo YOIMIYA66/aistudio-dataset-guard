@@ -271,6 +271,8 @@ class GuardClient:
             upload_workers=self.upload_workers,
             verify_after=verify_after,
             receipt_path=Path(receipt_path) if receipt_path is not None else None,
+            cache_file=cache_path,
+            dataset_root=self._dataset_root(local_dir),
         )
         return plan
 
@@ -306,6 +308,7 @@ class GuardClient:
         dry_run: bool = False,
         receipt_path: str | Path | None = None,
         state_file: str | Path | None = None,
+        cache_file: str | Path | None = None,
         resume: bool = False,
         upload_workers: int | None = None,
     ) -> list[str]:
@@ -319,6 +322,7 @@ class GuardClient:
             if resume or state_file is not None
             else None
         )
+        resolved_cache_path = self._cache_path(cache_file)
         candidate = Path(path)
         dataset_root = candidate if candidate.is_dir() and not candidate.is_symlink() else None
         result = engine.execute_upload_batch(
@@ -331,6 +335,7 @@ class GuardClient:
             overwrite_existing=overwrite_existing,
             skip_unchanged=skip_unchanged,
             state_file=resolved_state_path,
+            cache_file=resolved_cache_path,
             resume=resume,
             verify_after=verify_after,
             receipt_path=Path(receipt_path) if receipt_path is not None else None,

@@ -712,6 +712,7 @@ def execute_sync_apply(
     cli_output: bool = False,
     stage_memory_budget_bytes: int = STAGE_MEMORY_BUDGET_BYTES,
     cache_file: Path | None = None,
+    dataset_root: Path | None = None,
 ) -> SyncApplyResult:
     """Apply the add/update portion of a sync plan with the shared upload core."""
 
@@ -734,7 +735,7 @@ def execute_sync_apply(
     precomputed: dict[str, tuple[int, str, str]] = {}
     upload_sizes: dict[str, int] = {}
     upload_shas: dict[str, str] = {}
-    with receipt.open_digest_cache(cache_file) as digest_cache:
+    with receipt.open_digest_cache(cache_file, dataset_root=dataset_root) as digest_cache:
         staged_memory, expected_sizes = _stage_active_files(
             active,
             stage_memory_budget_bytes=stage_memory_budget_bytes,

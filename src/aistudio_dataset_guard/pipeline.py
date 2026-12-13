@@ -96,23 +96,7 @@ class _AuditJsonlProfile:
         self.text_lengths: list[int] = []
         self.estimated_tokens = 0
 
-    def add(self, raw: bytes) -> None:
-        if not raw.strip():
-            return
-        self.total_lines += 1
-        stripped = raw.strip()
-        if self.total_lines == 1 and stripped.startswith(_AUDIT_UTF8_BOM):
-            stripped = stripped[3:]
-        digest = hashlib.sha256(stripped).digest()
-        if digest in self.seen_hashes:
-            self.duplicates += 1
-        else:
-            self.seen_hashes.add(digest)
-        try:
-            obj = json.loads(stripped.decode("utf-8-sig"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            self.invalid_records += 1
-            return
+    def _record_obj(self, obj: Any) -> None:
         self.valid_records += 1
         if not isinstance(obj, dict):
             return
@@ -133,6 +117,36 @@ class _AuditJsonlProfile:
                         row_chars += len(elem)
                         self.estimated_tokens += profiler._estimate_tokens(elem)
         self.text_lengths.append(row_chars)
+
+    def add_parsed(self, digest: bytes, obj: Any, *, valid: bool) -> None:
+        self.total_lines += 1
+        if digest in self.seen_hashes:
+            self.duplicates += 1
+        else:
+            self.seen_hashes.add(digest)
+        if not valid:
+            self.invalid_records += 1
+            return
+        self._record_obj(obj)
+
+    def add(self, raw: bytes) -> None:
+        if not raw.strip():
+            return
+        self.total_lines += 1
+        stripped = raw.strip()
+        if self.total_lines == 1 and stripped.startswith(_AUDIT_UTF8_BOM):
+            stripped = stripped[3:]
+        digest = hashlib.sha256(stripped).digest()
+        if digest in self.seen_hashes:
+            self.duplicates += 1
+        else:
+            self.seen_hashes.add(digest)
+        try:
+            obj = json.loads(stripped.decode("utf-8-sig"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self.invalid_records += 1
+            return
+        self._record_obj(obj)
 
     def finish(self) -> dict[str, Any]:
         self.text_lengths.sort()
@@ -187,16 +201,86 @@ def _stream_audit_jsonl(
     jsonl_profile = _AuditJsonlProfile() if profile_enabled else None
 
     for raw_line in handle:
+        has_cr = b"\r" in raw_line
+        simple_line = (not has_cr) or (
+            raw_line.endswith(b"\r\n") and b"\r" not in raw_line[:-2]
+        )
+        if (
+            simple_line
+            and health_enabled
+            and invalid_utf8 is None
+            and not (lineno == 0 and raw_line.startswith(_AUDIT_UTF8_BOM))
+            and not (
+                jsonl_profile is not None
+                and jsonl_profile.total_lines == 0
+                and raw_line.strip().startswith(_AUDIT_UTF8_BOM)
+            )
+        ):
+            try:
+                decoded = raw_line.decode("utf-8")
+            except UnicodeDecodeError:
+                decoded = ""
+            else:
+                raw_stripped = raw_line.strip()
+                stripped = decoded.strip()
+                same_stripped = (not raw_stripped and not stripped) or (
+                    bool(raw_stripped)
+                    and (decoded.isascii() or len(stripped.encode("utf-8")) == len(raw_stripped))
+                )
+                if same_stripped:
+                    has_crlf = has_crlf or has_cr
+                    file_offset += len(raw_line)
+                    lineno += 1
+                    if scan_enabled:
+                        scan_line_no += 1
+                        _audit_scan_line(
+                            repo_path, scan_line_no, decoded, scan_findings, counts_by_rule
+                        )
+                    if not raw_stripped:
+                        continue
+                    digest = hashlib.sha256(raw_stripped).digest()
+                    parsed_ok = False
+                    parsed_obj: Any = None
+                    was_valid = invalid is None
+                    if was_valid or jsonl_profile is not None:
+                        try:
+                            parsed_obj = json.loads(stripped)
+                            parsed_ok = True
+                        except json.JSONDecodeError as exc:
+                            if was_valid:
+                                invalid = models.HealthFinding(
+                                    path=repo_path,
+                                    severity="error",
+                                    code="invalid_jsonl",
+                                    message=f"invalid JSONL in {repo_path} at line {lineno}: {exc.msg}",
+                                )
+                    if was_valid:
+                        non_empty += 1
+                        if parsed_ok:
+                            if digest in seen_hashes:
+                                duplicates += 1
+                            else:
+                                seen_hashes.add(digest)
+                    if jsonl_profile is not None:
+                        jsonl_profile.add_parsed(digest, parsed_obj, valid=parsed_ok)
+                    continue
+
         if jsonl_profile is not None:
             jsonl_profile.add(raw_line)
         if scan_enabled:
-            decoded = raw_line.decode("utf-8", errors="replace")
-            with io.StringIO(decoded, newline="") as text:
-                for security_line in text:
-                    scan_line_no += 1
-                    _audit_scan_line(
-                        repo_path, scan_line_no, security_line, scan_findings, counts_by_rule
-                    )
+            decoded_scan = raw_line.decode("utf-8", errors="replace")
+            if simple_line:
+                scan_line_no += 1
+                _audit_scan_line(
+                    repo_path, scan_line_no, decoded_scan, scan_findings, counts_by_rule
+                )
+            else:
+                with io.StringIO(decoded_scan, newline="") as text:
+                    for security_line in text:
+                        scan_line_no += 1
+                        _audit_scan_line(
+                            repo_path, scan_line_no, security_line, scan_findings, counts_by_rule
+                        )
         if not health_enabled or invalid_utf8 is not None:
             continue
         has_crlf = has_crlf or b"\r\n" in raw_line

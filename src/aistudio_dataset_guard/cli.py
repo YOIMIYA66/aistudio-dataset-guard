@@ -247,6 +247,10 @@ def _build_legacy_parser() -> argparse.ArgumentParser:
         help="Explicit comma-separated LFS extensions; default derives only from files in this upload",
     )
     parser.add_argument(
+        "--cache-file",
+        help="Optional SQLite (.sqlite3/.db) verifiable digest cache to accelerate repeated uploads",
+    )
+    parser.add_argument(
         "--json",
         action="store_true",
         help="Emit a single machine-readable JSON document on stdout",
@@ -293,8 +297,12 @@ def _run_legacy(args: argparse.Namespace) -> None:
     excludes = list(getattr(args, "exclude", []) or [])
     receipt_path = getattr(args, "receipt", None)
     state_file_arg = getattr(args, "state_file", None)
+    cache_file_arg = getattr(args, "cache_file", None)
     resume = bool(getattr(args, "resume", False))
     resolved_state_path = Path(state_file_arg or receipt.DEFAULT_STATE_FILENAME) if (resume or state_file_arg) else None
+    resolved_cache_path = (
+        receipt.validate_digest_cache_path(Path(cache_file_arg)) if cache_file_arg else None
+    )
 
     paths.normalize_repo_id(args.repo_id)
     if args.path_in_repo is not None:
@@ -500,6 +508,7 @@ def _run_legacy(args: argparse.Namespace) -> None:
         expected_remote_sha=args.expected_remote_sha,
         skip_unchanged=skip_unchanged,
         state_file=resolved_state_path,
+        cache_file=resolved_cache_path,
         resume=resume,
         verify_after=args.verify,
         receipt_path=Path(receipt_path) if receipt_path else None,
@@ -511,6 +520,8 @@ def _run_legacy(args: argparse.Namespace) -> None:
         legacy_preflight=True,
         cli_output=True,
     )
+    if result.telemetry is not None:
+        reporters.set_data({"telemetry": result.telemetry})
     if result.receipt_info is not None:
         resolved_receipt, receipt_digest = result.receipt_info
         reporters.line(f"RECEIPT\t{resolved_receipt}")
@@ -603,7 +614,11 @@ def _cmd_upload(rest: list[str]) -> None:
     )
     parser.add_argument("--exclude", action="append", default=[])
     parser.add_argument("--receipt", help="Write a cryptographic JSON receipt after upload")
-    parser.add_argument("--state-file", help="Persist per-file upload progress/failures to this JSON state file")
+    parser.add_argument("--state-file", help="Persist per-file upload progress/failures to this JSON or SQLite state file")
+    parser.add_argument(
+        "--cache-file",
+        help="Optional SQLite (.sqlite3/.db) verifiable digest cache to accelerate repeated uploads",
+    )
     parser.add_argument("--resume", action="store_true", help="Resume an interrupted upload using --state-file")
     parser.add_argument("--verify", action="store_true", default=None)
     parser.add_argument("--dry-run", action="store_true")
@@ -646,6 +661,7 @@ def _cmd_upload(rest: list[str]) -> None:
         ("--upload-workers", str(upload_workers) if upload_workers > 1 else None),
         ("--receipt", args.receipt),
         ("--state-file", args.state_file),
+        ("--cache-file", args.cache_file),
     ):
         if value:
             legacy += [flag, value]
@@ -899,24 +915,23 @@ def _cmd_sync(rest: list[str]) -> None:
     else:
         plan = inspector.build_sync_plan(repo_id, token, files, branch=branch, workers=workers)
     summary = plan.summary()
-    reporters.set_data(
-        {
-            "repoId": repo_id,
-            "branch": branch,
-            "applied": bool(args.apply),
-            "summary": summary,
-            "items": [
-                {
-                    "path": item.path,
-                    "action": item.action,
-                    "size": item.size,
-                    "localSha": item.local_sha,
-                    "remoteSha": item.remote_sha,
-                }
-                for item in plan.items
-            ],
-        }
-    )
+    sync_data: dict[str, Any] = {
+        "repoId": repo_id,
+        "branch": branch,
+        "applied": bool(args.apply),
+        "summary": summary,
+        "items": [
+            {
+                "path": item.path,
+                "action": item.action,
+                "size": item.size,
+                "localSha": item.local_sha,
+                "remoteSha": item.remote_sha,
+            }
+            for item in plan.items
+        ],
+    }
+    reporters.set_data(sync_data)
     reporters.line(
         f"SYNC_PLAN\tadd={summary['add']}\tupdate={summary['update']}\t"
         f"skip={summary['skip']}\tremote_only={summary['remote_only']}"
@@ -957,7 +972,12 @@ def _cmd_sync(rest: list[str]) -> None:
         extensions=None,
         write_fn=_write_remote_file,
         cli_output=True,
+        cache_file=cache_path,
+        dataset_root=root,
     )
+    if result.telemetry is not None:
+        sync_data["telemetry"] = result.telemetry
+        reporters.set_data(sync_data)
     if result.receipt_info is not None:
         resolved_receipt, receipt_digest = result.receipt_info
         reporters.line(f"RECEIPT\t{resolved_receipt}")
@@ -1591,7 +1611,6 @@ def _cmd_diff(rest: list[str]) -> None:
             reporters.line(
                 f"DIFF_{item['action'].upper()}\t{item['path']}\tdelta={item['bytesDelta']:+d}"
             )
-
 
 
 def _cmd_scan(rest: list[str]) -> None:
