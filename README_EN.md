@@ -32,7 +32,7 @@ aistudio-guard init ./processed --repo-id <owner>/<dataset-repo>
 
 # 1. All-in-one 0-100 readiness audit (+ self-contained HTML report) & declarative pipeline
 aistudio-guard audit ./processed --html readiness.html --sarif audit.sarif
-aistudio-guard pipeline ./processed --steps fix,scan,check,stats,audit,lock,card --apply
+aistudio-guard pipeline ./processed --steps fix,scan,check,stats,audit,card,lock --apply
 aistudio-guard filter ./raw.jsonl --output ./clean.jsonl --min-chars 10 --require-keys instruction,output --dedupe-normalized
 
 # 2. Read-only preflight + deep dataset health check (+ SARIF 2.1.0 for GitHub Code Scanning)
@@ -42,31 +42,31 @@ aistudio-guard stats ./processed --format markdown
 aistudio-guard convert ./raw.csv --output ./train.jsonl --to openai
 aistudio-guard sample ./train.jsonl --output ./train_split.jsonl --val-ratio 0.1 --seed 42
 
-# 2. Auto-fix UTF-8 BOM, CRLF endings, blank lines, and JSONL duplicates
+# 3. Auto-fix UTF-8 BOM, CRLF endings, blank lines, and JSONL duplicates
 aistudio-guard fix ./processed --dedupe-jsonl --format table     # dry-run preview
 aistudio-guard fix ./processed --dedupe-jsonl --apply
 
-# 3. Stream-split oversized JSONL / CSV / TSV files (preserving CSV/TSV headers)
+# 4. Stream-split oversized JSONL / CSV / TSV files (preserving CSV/TSV headers)
 aistudio-guard split ./processed/big.jsonl --max-mb 40 --output-dir ./processed/shards
 
-# 4. Guarded upload with skip-unchanged, resume state, verification, and receipt
+# 5. Guarded upload with skip-unchanged, resume state, verification, and receipt
 aistudio-guard upload ./processed --skip-unchanged --state-file .upload-state.json --resume --verify --receipt upload-receipt.json
 
-# 5. Terraform-style incremental sync plan (ADD / UPDATE / SKIP / REMOTE_ONLY)
+# 6. Terraform-style incremental sync plan (ADD / UPDATE / SKIP / REMOTE_ONLY)
 aistudio-guard sync ./processed --format table
 aistudio-guard sync ./processed --apply --verify
 
-# 6. Incremental pull (blocks LFS pointers + verifies SHA) & snapshot diff
+# 7. Incremental pull (blocks LFS pointers + verifies SHA) & snapshot diff
 aistudio-guard pull ./local_copy --repo-id <owner>/<dataset-repo> --workers 8
 aistudio-guard diff v1/dataset.lock.json v2/dataset.lock.json --format table
 aistudio-guard ls --prefix data/ --format table
 
-# 7. Cryptographic dataset lockfile (local + zero-download remote verification)
+# 8. Cryptographic dataset lockfile (local + zero-download remote verification)
 aistudio-guard lock ./processed --output dataset.lock.json
 aistudio-guard lock ./processed --verify dataset.lock.json
 aistudio-guard lock --verify dataset.lock.json --remote
 
-# 8. Generate a Dataset Card README.md & check environment health
+# 9. Generate a Dataset Card README.md & check environment health
 aistudio-guard init-card ./processed --output ./processed/README.md
 aistudio-guard doctor --repo-id <owner>/<dataset-repo>
 aistudio-guard completion bash   # also supports zsh and powershell
@@ -81,7 +81,7 @@ Add to your dataset repository's `.pre-commit-config.yaml`:
 ```yaml
 repos:
   - repo: https://github.com/YOIMIYA66/aistudio-dataset-guard
-    rev: v1.0.0rc2
+    rev: v1.0.0
     hooks:
       - id: aistudio-guard-check
 ```
