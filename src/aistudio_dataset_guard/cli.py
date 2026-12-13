@@ -10,6 +10,7 @@ import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 from . import (
     __version__,
@@ -246,6 +247,10 @@ def _build_legacy_parser() -> argparse.ArgumentParser:
         help="Explicit comma-separated LFS extensions; default derives only from files in this upload",
     )
     parser.add_argument(
+        "--cache-file",
+        help="Optional SQLite (.sqlite3/.db) verifiable digest cache to accelerate repeated uploads",
+    )
+    parser.add_argument(
         "--json",
         action="store_true",
         help="Emit a single machine-readable JSON document on stdout",
@@ -292,8 +297,12 @@ def _run_legacy(args: argparse.Namespace) -> None:
     excludes = list(getattr(args, "exclude", []) or [])
     receipt_path = getattr(args, "receipt", None)
     state_file_arg = getattr(args, "state_file", None)
+    cache_file_arg = getattr(args, "cache_file", None)
     resume = bool(getattr(args, "resume", False))
     resolved_state_path = Path(state_file_arg or receipt.DEFAULT_STATE_FILENAME) if (resume or state_file_arg) else None
+    resolved_cache_path = (
+        receipt.validate_digest_cache_path(Path(cache_file_arg)) if cache_file_arg else None
+    )
 
     paths.normalize_repo_id(args.repo_id)
     if args.path_in_repo is not None:
@@ -499,6 +508,7 @@ def _run_legacy(args: argparse.Namespace) -> None:
         expected_remote_sha=args.expected_remote_sha,
         skip_unchanged=skip_unchanged,
         state_file=resolved_state_path,
+        cache_file=resolved_cache_path,
         resume=resume,
         verify_after=args.verify,
         receipt_path=Path(receipt_path) if receipt_path else None,
@@ -510,6 +520,8 @@ def _run_legacy(args: argparse.Namespace) -> None:
         legacy_preflight=True,
         cli_output=True,
     )
+    if result.telemetry is not None:
+        reporters.set_data({"telemetry": result.telemetry})
     if result.receipt_info is not None:
         resolved_receipt, receipt_digest = result.receipt_info
         reporters.line(f"RECEIPT\t{resolved_receipt}")
@@ -602,7 +614,11 @@ def _cmd_upload(rest: list[str]) -> None:
     )
     parser.add_argument("--exclude", action="append", default=[])
     parser.add_argument("--receipt", help="Write a cryptographic JSON receipt after upload")
-    parser.add_argument("--state-file", help="Persist per-file upload progress/failures to this JSON state file")
+    parser.add_argument("--state-file", help="Persist per-file upload progress/failures to this JSON or SQLite state file")
+    parser.add_argument(
+        "--cache-file",
+        help="Optional SQLite (.sqlite3/.db) verifiable digest cache to accelerate repeated uploads",
+    )
     parser.add_argument("--resume", action="store_true", help="Resume an interrupted upload using --state-file")
     parser.add_argument("--verify", action="store_true", default=None)
     parser.add_argument("--dry-run", action="store_true")
@@ -645,6 +661,7 @@ def _cmd_upload(rest: list[str]) -> None:
         ("--upload-workers", str(upload_workers) if upload_workers > 1 else None),
         ("--receipt", args.receipt),
         ("--state-file", args.state_file),
+        ("--cache-file", args.cache_file),
     ):
         if value:
             legacy += [flag, value]
@@ -844,6 +861,10 @@ def _cmd_sync(rest: list[str]) -> None:
     )
     parser.add_argument("--exclude", action="append", default=[])
     parser.add_argument("--receipt", help="Write a cryptographic JSON receipt after --apply")
+    parser.add_argument(
+        "--cache-file",
+        help="Optional SQLite (.sqlite3/.db) verifiable digest cache to accelerate repeated sync plans",
+    )
     parser.add_argument("--format", choices=("tab", "table"), default="tab")
     parser.add_argument(
         "--apply",
@@ -885,26 +906,32 @@ def _cmd_sync(rest: list[str]) -> None:
     workers = max(1, args.workers or proj.workers or config.DEFAULT_WORKERS)
     upload_workers = max(1, args.upload_workers or proj.upload_workers or 1)
 
-    plan = inspector.build_sync_plan(repo_id, token, files, branch=branch, workers=workers)
+    cache_path = receipt.validate_digest_cache_path(Path(args.cache_file)) if args.cache_file else None
+    if cache_path is not None:
+        with receipt.open_digest_cache(cache_path, dataset_root=root) as digest_cache:
+            plan = inspector.build_sync_plan(
+                repo_id, token, files, branch=branch, workers=workers, digest_cache=digest_cache
+            )
+    else:
+        plan = inspector.build_sync_plan(repo_id, token, files, branch=branch, workers=workers)
     summary = plan.summary()
-    reporters.set_data(
-        {
-            "repoId": repo_id,
-            "branch": branch,
-            "applied": bool(args.apply),
-            "summary": summary,
-            "items": [
-                {
-                    "path": item.path,
-                    "action": item.action,
-                    "size": item.size,
-                    "localSha": item.local_sha,
-                    "remoteSha": item.remote_sha,
-                }
-                for item in plan.items
-            ],
-        }
-    )
+    sync_data: dict[str, Any] = {
+        "repoId": repo_id,
+        "branch": branch,
+        "applied": bool(args.apply),
+        "summary": summary,
+        "items": [
+            {
+                "path": item.path,
+                "action": item.action,
+                "size": item.size,
+                "localSha": item.local_sha,
+                "remoteSha": item.remote_sha,
+            }
+            for item in plan.items
+        ],
+    }
+    reporters.set_data(sync_data)
     reporters.line(
         f"SYNC_PLAN\tadd={summary['add']}\tupdate={summary['update']}\t"
         f"skip={summary['skip']}\tremote_only={summary['remote_only']}"
@@ -945,7 +972,12 @@ def _cmd_sync(rest: list[str]) -> None:
         extensions=None,
         write_fn=_write_remote_file,
         cli_output=True,
+        cache_file=cache_path,
+        dataset_root=root,
     )
+    if result.telemetry is not None:
+        sync_data["telemetry"] = result.telemetry
+        reporters.set_data(sync_data)
     if result.receipt_info is not None:
         resolved_receipt, receipt_digest = result.receipt_info
         reporters.line(f"RECEIPT\t{resolved_receipt}")
@@ -1038,6 +1070,10 @@ def _cmd_lock(rest: list[str]) -> None:
     parser.add_argument("--workers", type=int, help="Concurrent hashing workers for lockfile creation")
     parser.add_argument("--exclude", action="append", default=[])
     parser.add_argument("--force", action="store_true", help="Allow overwriting --output")
+    parser.add_argument(
+        "--cache-file",
+        help="Optional SQLite (.sqlite3/.db) verifiable digest cache to accelerate repeated lock/verify runs",
+    )
     parser.add_argument("--json", action="store_true", help="Emit one JSON report on stdout")
     args = parser.parse_args(rest)
     if args.json:
@@ -1045,6 +1081,10 @@ def _cmd_lock(rest: list[str]) -> None:
 
     if args.remote and not args.verify:
         die("--remote is only valid with --verify.", error=UsageError)
+    if args.remote and args.cache_file:
+        die("--cache-file is not used by remote lockfile verification.", error=UsageError)
+
+    cache_path = receipt.validate_digest_cache_path(Path(args.cache_file)) if args.cache_file else None
 
     start_dir = Path(args.path) if args.path and Path(args.path).exists() else None
     proj = ignore.load_project_config(start_dir)
@@ -1075,21 +1115,48 @@ def _cmd_lock(rest: list[str]) -> None:
         repo_id = args.repo_id or proj.repo_id
         branch = args.branch or proj.branch or config.default_branch()
         workers = max(1, args.workers or proj.workers or config.DEFAULT_WORKERS)
-        payload = receipt.build_receipt(
-            files,
-            repo_id=repo_id,
-            branch=branch,
-            tool_version=__version__,
-            workers=workers,
-            exclude_path=Path(args.output),
-        )
+        dataset_root = Path(args.path) if Path(args.path).is_dir() else None
+
+        def _build_payload(digest_cache: receipt.LocalDigestCache | None) -> dict[str, Any]:
+            return receipt.build_receipt(
+                files,
+                repo_id=repo_id,
+                branch=branch,
+                tool_version=__version__,
+                workers=workers,
+                exclude_path=Path(args.output),
+                digest_cache=digest_cache,
+            )
+
+        if cache_path is not None:
+            with receipt.open_digest_cache(cache_path, dataset_root=dataset_root) as digest_cache:
+                payload = _build_payload(digest_cache)
+        else:
+            payload = _build_payload(None)
         resolved, digest = receipt.write_receipt(Path(args.output), payload, force=args.force)
         reporters.line(f"LOCK_WRITTEN\t{resolved}\tfiles={payload['fileCount']}")
         reporters.line(f"LOCK_SHA256\t{digest}")
         return
 
     lock_payload = receipt.load_receipt(Path(args.verify))
-    drifts = receipt.verify_against_lock(files, lock_payload, lock_file_path=Path(args.verify))
+    workers = max(1, args.workers or proj.workers or config.DEFAULT_WORKERS)
+    dataset_root = Path(args.path) if Path(args.path).is_dir() else None
+    if cache_path is not None:
+        with receipt.open_digest_cache(cache_path, dataset_root=dataset_root) as digest_cache:
+            drifts = receipt.verify_against_lock(
+                files,
+                lock_payload,
+                lock_file_path=Path(args.verify),
+                workers=workers,
+                digest_cache=digest_cache,
+            )
+    else:
+        drifts = receipt.verify_against_lock(
+            files,
+            lock_payload,
+            lock_file_path=Path(args.verify),
+            workers=workers,
+        )
     for drift in drifts:
         reporters.line(f"LOCK_DRIFT\t{drift['kind']}\t{drift['path']}\t{drift['detail']}")
     if drifts:
@@ -1501,6 +1568,10 @@ def _cmd_diff(rest: list[str]) -> None:
     parser.add_argument("source_a", help="Baseline directory or dataset.lock.json")
     parser.add_argument("source_b", help="Target directory or dataset.lock.json")
     parser.add_argument("--exclude", action="append", default=[])
+    parser.add_argument(
+        "--cache-file",
+        help="Optional SQLite (.sqlite3/.db) verifiable digest cache to accelerate repeated diffs",
+    )
     parser.add_argument("--format", choices=("tab", "table"), default="tab")
     parser.add_argument("--json", action="store_true", help="Emit one JSON report on stdout")
     args = parser.parse_args(rest)
@@ -1510,8 +1581,11 @@ def _cmd_diff(rest: list[str]) -> None:
     proj = ignore.load_project_config()
     excludes = list(proj.ignore) + list(args.exclude or [])
     workers = max(1, proj.workers or config.DEFAULT_WORKERS)
+    diff_kwargs: dict[str, Any] = {}
+    if args.cache_file:
+        diff_kwargs["cache_file"] = Path(args.cache_file)
     result = lifecycle.diff_snapshots(
-        Path(args.source_a), Path(args.source_b), excludes=excludes, workers=workers
+        Path(args.source_a), Path(args.source_b), excludes=excludes, workers=workers, **diff_kwargs
     )
     reporters.set_data(result)
     s = result["summary"]
@@ -1537,7 +1611,6 @@ def _cmd_diff(rest: list[str]) -> None:
             reporters.line(
                 f"DIFF_{item['action'].upper()}\t{item['path']}\tdelta={item['bytesDelta']:+d}"
             )
-
 
 
 def _cmd_scan(rest: list[str]) -> None:

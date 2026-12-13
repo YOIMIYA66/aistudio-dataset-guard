@@ -61,6 +61,17 @@ class GuardClient:
     def _token(self) -> str:
         return self._explicit_token or config.token_from_env()
 
+    @staticmethod
+    def _cache_path(cache_file: str | Path | None) -> Path | None:
+        return receipt.validate_digest_cache_path(Path(cache_file)) if cache_file is not None else None
+
+    @staticmethod
+    def _dataset_root(path: str | Path) -> Path | None:
+        candidate = Path(path)
+        if candidate.is_dir() and not candidate.is_symlink():
+            return candidate
+        return None
+
     def _collect(
         self, path: str | Path, path_in_repo: str | None = None
     ) -> list[tuple[Path, str]]:
@@ -188,10 +199,23 @@ class GuardClient:
             dry_run=dry_run,
         )
 
-    def plan_sync(self, local_dir: str | Path) -> models.SyncPlan:
+    def plan_sync(
+        self, local_dir: str | Path, *, cache_file: str | Path | None = None
+    ) -> models.SyncPlan:
         """Compute a Terraform-style sync plan comparing ``local_dir`` against remote."""
 
         files = self._collect(local_dir)
+        cache_path = self._cache_path(cache_file)
+        if cache_path is not None:
+            with receipt.open_digest_cache(cache_path, dataset_root=self._dataset_root(local_dir)) as digest_cache:
+                return inspector.build_sync_plan(
+                    self.repo_id,
+                    self._token(),
+                    files,
+                    branch=self.branch,
+                    workers=self.workers,
+                    digest_cache=digest_cache,
+                )
         return inspector.build_sync_plan(
             self.repo_id,
             self._token(),
@@ -207,6 +231,7 @@ class GuardClient:
         apply: bool = False,
         verify_after: bool = True,
         receipt_path: str | Path | None = None,
+        cache_file: str | Path | None = None,
     ) -> models.SyncPlan:
         """Plan and optionally apply incremental synchronization (never deletes remote-only files)."""
 
@@ -218,9 +243,21 @@ class GuardClient:
                     error=PreflightError,
                 )
         token = self._token()
-        plan = inspector.build_sync_plan(
-            self.repo_id, token, files, branch=self.branch, workers=self.workers
-        )
+        cache_path = self._cache_path(cache_file)
+        if cache_path is not None:
+            with receipt.open_digest_cache(cache_path, dataset_root=self._dataset_root(local_dir)) as digest_cache:
+                plan = inspector.build_sync_plan(
+                    self.repo_id,
+                    token,
+                    files,
+                    branch=self.branch,
+                    workers=self.workers,
+                    digest_cache=digest_cache,
+                )
+        else:
+            plan = inspector.build_sync_plan(
+                self.repo_id, token, files, branch=self.branch, workers=self.workers
+            )
         if not apply:
             return plan
 
@@ -234,6 +271,8 @@ class GuardClient:
             upload_workers=self.upload_workers,
             verify_after=verify_after,
             receipt_path=Path(receipt_path) if receipt_path is not None else None,
+            cache_file=cache_path,
+            dataset_root=self._dataset_root(local_dir),
         )
         return plan
 
@@ -269,6 +308,7 @@ class GuardClient:
         dry_run: bool = False,
         receipt_path: str | Path | None = None,
         state_file: str | Path | None = None,
+        cache_file: str | Path | None = None,
         resume: bool = False,
         upload_workers: int | None = None,
     ) -> list[str]:
@@ -282,6 +322,7 @@ class GuardClient:
             if resume or state_file is not None
             else None
         )
+        resolved_cache_path = self._cache_path(cache_file)
         candidate = Path(path)
         dataset_root = candidate if candidate.is_dir() and not candidate.is_symlink() else None
         result = engine.execute_upload_batch(
@@ -294,6 +335,7 @@ class GuardClient:
             overwrite_existing=overwrite_existing,
             skip_unchanged=skip_unchanged,
             state_file=resolved_state_path,
+            cache_file=resolved_cache_path,
             resume=resume,
             verify_after=verify_after,
             receipt_path=Path(receipt_path) if receipt_path is not None else None,
@@ -303,26 +345,66 @@ class GuardClient:
         return result.uploaded
 
     def write_lock(
-        self, local_dir: str | Path, output_path: str | Path, *, force: bool = False
+        self,
+        local_dir: str | Path,
+        output_path: str | Path,
+        *,
+        force: bool = False,
+        cache_file: str | Path | None = None,
     ) -> tuple[Path, str]:
         """Generate a cryptographic dataset.lock.json for ``local_dir``."""
 
         files = self._collect(local_dir)
-        payload = receipt.build_receipt(
-            files,
-            repo_id=self.repo_id,
-            branch=self.branch,
-            workers=self.workers,
-            exclude_path=Path(output_path),
-        )
+
+        def _build_payload(digest_cache: receipt.LocalDigestCache | None) -> dict[str, Any]:
+            return receipt.build_receipt(
+                files,
+                repo_id=self.repo_id,
+                branch=self.branch,
+                workers=self.workers,
+                exclude_path=Path(output_path),
+                digest_cache=digest_cache,
+            )
+
+        cache_path = self._cache_path(cache_file)
+        if cache_path is not None:
+            with receipt.open_digest_cache(
+                cache_path, dataset_root=self._dataset_root(local_dir)
+            ) as digest_cache:
+                payload = _build_payload(digest_cache)
+        else:
+            payload = _build_payload(None)
         return receipt.write_receipt(Path(output_path), payload, force=force)
 
-    def verify_lock(self, local_dir: str | Path, lock_path: str | Path) -> list[dict[str, Any]]:
+    def verify_lock(
+        self,
+        local_dir: str | Path,
+        lock_path: str | Path,
+        *,
+        cache_file: str | Path | None = None,
+    ) -> list[dict[str, Any]]:
         """Compare ``local_dir`` against ``lock_path`` and return any drift entries."""
 
         files = self._collect(local_dir)
         payload = receipt.load_receipt(Path(lock_path))
-        return receipt.verify_against_lock(files, payload, lock_file_path=Path(lock_path))
+        cache_path = self._cache_path(cache_file)
+        if cache_path is not None:
+            with receipt.open_digest_cache(
+                cache_path, dataset_root=self._dataset_root(local_dir)
+            ) as digest_cache:
+                return receipt.verify_against_lock(
+                    files,
+                    payload,
+                    lock_file_path=Path(lock_path),
+                    workers=self.workers,
+                    digest_cache=digest_cache,
+                )
+        return receipt.verify_against_lock(
+            files,
+            payload,
+            lock_file_path=Path(lock_path),
+            workers=self.workers,
+        )
 
     def verify_remote_lock(self, lock_path: str | Path) -> list[dict[str, Any]]:
         """Compare remote repository Git blob SHAs against ``lock_path`` without downloading."""
@@ -359,10 +441,21 @@ class GuardClient:
         files = self._collect(path)
         return profiler.profile_dataset(files)
 
-    def diff(self, source_a: str | Path, source_b: str | Path) -> dict[str, Any]:
+    def diff(
+        self, source_a: str | Path, source_b: str | Path, *, cache_file: str | Path | None = None
+    ) -> dict[str, Any]:
         """Compare two dataset directories or dataset.lock.json files."""
 
-        return lifecycle.diff_snapshots(Path(source_a), Path(source_b), excludes=self.exclude, workers=self.workers)
+        diff_kwargs: dict[str, Any] = {}
+        if cache_file is not None:
+            diff_kwargs["cache_file"] = Path(cache_file)
+        return lifecycle.diff_snapshots(
+            Path(source_a),
+            Path(source_b),
+            excludes=self.exclude,
+            workers=self.workers,
+            **diff_kwargs,
+        )
 
     def scan(self, path: str | Path, *, redact: bool = False, apply: bool = False) -> dict[str, Any]:
         """Scan dataset files for leaked secrets and PII, with optional in-place redaction."""

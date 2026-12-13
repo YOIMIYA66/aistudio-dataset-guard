@@ -55,6 +55,8 @@ class AdaptiveConcurrencyController:
         self.max_in_flight_bytes = max_in_flight_bytes
         self.increase_after = increase_after
         self.current_limit = self.max_workers
+        self.throttle_events = 0
+        self.min_limit_observed = self.max_workers
         self.active_slots = 0
         self.in_flight_bytes = 0
         self.success_streak = 0
@@ -63,9 +65,21 @@ class AdaptiveConcurrencyController:
     def on_throttle(self) -> int:
         with self._condition:
             self.current_limit = max(1, self.current_limit // 2)
+            self.throttle_events += 1
+            self.min_limit_observed = min(self.min_limit_observed, self.current_limit)
             self.success_streak = 0
             self._condition.notify_all()
             return self.current_limit
+
+    def stats(self) -> dict[str, int]:
+        with self._condition:
+            return {
+                "maxWorkers": self.max_workers,
+                "currentLimit": self.current_limit,
+                "minLimitObserved": self.min_limit_observed,
+                "throttleEvents": self.throttle_events,
+                "maxInFlightBytes": self.max_in_flight_bytes,
+            }
 
     def on_success(self) -> int:
         with self._condition:

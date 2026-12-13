@@ -5,14 +5,18 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+import os
+import tempfile
 from collections.abc import Iterator
 from contextlib import ExitStack
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 
-from . import config, paths, snapshot
+from . import config, snapshot
 from .exceptions import UsageError, die
+from .inspector import open_bound_file
 
 TEXT_FIX_EXTENSIONS = frozenset(
     {".jsonl", ".json", ".csv", ".tsv", ".txt", ".md", ".yaml", ".yml"}
@@ -77,62 +81,84 @@ def fix_dataset_files(
             continue
         if repo_path.rsplit("/", 1)[-1] in {".gitattributes", "dataset.lock.json"}:
             continue
+        if apply and local_path.is_symlink():
+            die(
+                f"Refusing to modify dataset file through symbolic link: {local_path}",
+                error=UsageError,
+            )
+        local_path = snapshot.validate_local_upload_file(local_path)
 
-        raw = local_path.read_bytes()
-        if not raw or _looks_binary(raw):
-            continue
+        bytes_before = 0
+        bytes_after = 0
+        crlf_count = 0
+        has_cr = False
+        has_bom = False
+        blanks_removed = 0
+        dupes_removed = 0
+        reconstructed_bytes = 0
+        jsonl_valid_utf8 = True
+        seen_hashes: set[bytes] = set()
+        process_jsonl = suffix == ".jsonl" and (strip_blank_jsonl or dedupe_jsonl)
 
-        changes: list[str] = []
-        updated = raw
-
-        if strip_bom and updated.startswith(UTF8_BOM):
-            updated = updated[len(UTF8_BOM) :]
-            changes.append("strip_utf8_bom")
-
-        if normalize_lf and b"\r" in updated:
-            crlf_count = updated.count(b"\r\n")
-            updated = updated.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
-            changes.append(f"normalize_lf({crlf_count or 'cr'})")
-
-        if suffix == ".jsonl" and (strip_blank_jsonl or dedupe_jsonl):
-            try:
-                text = updated.decode("utf-8")
-            except UnicodeDecodeError:
-                text = ""
-            if text:
-                lines = text.splitlines()
-                new_lines: list[str] = []
-                seen_hashes: set[str] = set()
-                blanks_removed = 0
-                dupes_removed = 0
-                for line in lines:
+        with open_bound_file(local_path, partial(local_path.open, "rb")) as handle:
+            head = handle.read(8192)
+            if not head or _looks_binary(head):
+                continue
+            has_bom = strip_bom and head.startswith(UTF8_BOM)
+            handle.seek(0)
+            for raw_line in handle:
+                bytes_before += len(raw_line)
+                if has_bom:
+                    raw_line = raw_line[len(UTF8_BOM) :]
+                    has_bom = False
+                if normalize_lf:
+                    crlf_count += raw_line.count(b"\r\n")
+                    has_cr = has_cr or b"\r" in raw_line
+                    raw_line = raw_line.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+                bytes_after += len(raw_line)
+                if not process_jsonl or not jsonl_valid_utf8:
+                    continue
+                try:
+                    text = raw_line.decode("utf-8")
+                except UnicodeDecodeError:
+                    jsonl_valid_utf8 = False
+                    continue
+                for line in text.splitlines():
                     stripped = line.strip()
-                    if not stripped:
-                        if strip_blank_jsonl:
-                            blanks_removed += 1
-                            continue
-                        new_lines.append(line)
+                    if not stripped and strip_blank_jsonl:
+                        blanks_removed += 1
                         continue
-                    if dedupe_jsonl:
-                        digest = hashlib.sha256(stripped.encode("utf-8")).hexdigest()
+                    if stripped and dedupe_jsonl:
+                        digest = hashlib.sha256(stripped.encode("utf-8")).digest()
                         if digest in seen_hashes:
                             dupes_removed += 1
                             continue
                         seen_hashes.add(digest)
-                    new_lines.append(line)
-                if blanks_removed:
-                    changes.append(f"strip_blank_lines({blanks_removed})")
-                if dupes_removed:
-                    changes.append(f"dedupe_jsonl({dupes_removed})")
-                if blanks_removed or dupes_removed:
-                    updated = ("\n".join(new_lines) + ("\n" if new_lines else "")).encode("utf-8")
+                    reconstructed_bytes += len(line.encode("utf-8")) + 1
+
+        strip_bom_changed = strip_bom and head.startswith(UTF8_BOM)
+        if not jsonl_valid_utf8:
+            blanks_removed = 0
+            dupes_removed = 0
+        elif blanks_removed or dupes_removed:
+            bytes_after = reconstructed_bytes
+
+        changes: list[str] = []
+        if strip_bom_changed:
+            changes.append("strip_utf8_bom")
+        if normalize_lf and has_cr:
+            changes.append(f"normalize_lf({crlf_count or 'cr'})")
+        if blanks_removed:
+            changes.append(f"strip_blank_lines({blanks_removed})")
+        if dupes_removed:
+            changes.append(f"dedupe_jsonl({dupes_removed})")
 
         if changes:
             item = FixItem(
                 path=repo_path,
                 changes=changes,
-                bytes_before=len(raw),
-                bytes_after=len(updated),
+                bytes_before=bytes_before,
+                bytes_after=bytes_after,
                 applied=False,
             )
             if apply:
@@ -141,7 +167,54 @@ def fix_dataset_files(
                         f"Refusing to modify dataset file through symbolic link: {local_path}",
                         error=UsageError,
                     )
-                paths.atomic_write_bytes(local_path, updated)
+                tmp_path: Path | None = None
+                try:
+                    with tempfile.NamedTemporaryFile(
+                        mode="wb",
+                        dir=local_path.parent,
+                        prefix=f".{local_path.name}.",
+                        suffix=".tmp",
+                        delete=False,
+                    ) as dst:
+                        tmp_path = Path(dst.name)
+                        written = 0
+                        with open_bound_file(local_path, partial(local_path.open, "rb")) as src:
+                            first_line = True
+                            write_jsonl_records = process_jsonl and jsonl_valid_utf8 and (
+                                blanks_removed > 0 or dupes_removed > 0
+                            )
+                            write_hashes: set[bytes] = set()
+                            for raw_line in src:
+                                if first_line and strip_bom_changed:
+                                    raw_line = raw_line[len(UTF8_BOM) :]
+                                first_line = False
+                                if write_jsonl_records:
+                                    for line in raw_line.decode("utf-8").splitlines():
+                                        stripped = line.strip()
+                                        if not stripped and strip_blank_jsonl:
+                                            continue
+                                        if stripped and dedupe_jsonl:
+                                            digest = hashlib.sha256(stripped.encode("utf-8")).digest()
+                                            if digest in write_hashes:
+                                                continue
+                                            write_hashes.add(digest)
+                                        encoded = line.encode("utf-8") + b"\n"
+                                        dst.write(encoded)
+                                        written += len(encoded)
+                                else:
+                                    if normalize_lf:
+                                        raw_line = raw_line.replace(b"\r\n", b"\n").replace(
+                                            b"\r", b"\n"
+                                        )
+                                    dst.write(raw_line)
+                                    written += len(raw_line)
+                        dst.flush()
+                    item.bytes_after = written
+                    os.replace(tmp_path, local_path)
+                    tmp_path = None
+                finally:
+                    if tmp_path is not None:
+                        tmp_path.unlink(missing_ok=True)
                 item.applied = True
             results.append(item)
 
