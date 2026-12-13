@@ -215,7 +215,7 @@ class UploadLocalSourceRaceTests(unittest.TestCase):
 
                 def remote_info(_repo, repo_path, _token):
                     data = originals[repo_path]
-                    return {"size": len(data), "is_lfs": False}
+                    return {"sha": client.git_blob_sha(data), "size": len(data), "is_lfs": False}
 
                 with (
                     patch.object(

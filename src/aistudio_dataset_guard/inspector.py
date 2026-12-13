@@ -557,12 +557,56 @@ def preflight_upload_targets(
     return authorized
 
 
+def resolve_resumed_skips(
+    repo_id: str,
+    token: str,
+    candidates: list[tuple[Path, str, str]],
+    *,
+    branch: str = config.DEFAULT_BRANCH,
+    workers: int = 1,
+) -> set[str]:
+    """Verify locally completed resume candidates against remote blobs; skip only verified matches."""
+
+    if not candidates:
+        return set()
+
+    if workers > 1 and len(candidates) > 1:
+        max_workers = min(workers, len(candidates))
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            remotes = list(
+                pool.map(
+                    lambda item: _fetch_remote_contents(repo_id, item[1], token, branch),
+                    candidates,
+                )
+            )
+    else:
+        remotes = [
+            _fetch_remote_contents(repo_id, repo_path, token, branch)
+            for _lp, repo_path, _sha in candidates
+        ]
+
+    verified_skips: set[str] = set()
+    for (_local_path, repo_path, expected_blob_sha), info in zip(candidates, remotes):
+        if not isinstance(info, dict):
+            continue
+        remote_sha = info.get("sha")
+        if (
+            isinstance(remote_sha, str)
+            and remote_sha == expected_blob_sha
+            and info.get("is_lfs") is not True
+            and not lfs.is_lfs_pointer(client.decode_inline_content(info))
+        ):
+            verified_skips.add(repo_path)
+    return verified_skips
+
+
 def verify_files(
     repo_id: str,
     files: list[tuple[Path, str]],
     token: str,
     *,
     expected_sizes: dict[str, int] | None = None,
+    expected_shas: dict[str, str] | None = None,
     branch: str = config.DEFAULT_BRANCH,
     workers: int = 1,
     failed_paths: list[str] | None = None,
@@ -575,9 +619,26 @@ def verify_files(
         failures = 0
         for local_path, repo_path in files:
             expected_size = expected_sizes.get(repo_path) if expected_sizes else None
-            if not verifier.verify_file(
-                repo_id, local_path, repo_path, token, expected_size=expected_size
-            ):
+            expected_sha = expected_shas.get(repo_path) if expected_shas else None
+            ok = (
+                verifier.verify_file(
+                    repo_id,
+                    local_path,
+                    repo_path,
+                    token,
+                    expected_size=expected_size,
+                    expected_sha=expected_sha,
+                )
+                if expected_sha is not None
+                else verifier.verify_file(
+                    repo_id,
+                    local_path,
+                    repo_path,
+                    token,
+                    expected_size=expected_size,
+                )
+            )
+            if not ok:
                 failures += 1
                 if failed_paths is not None:
                     failed_paths.append(repo_path)
@@ -598,6 +659,7 @@ def verify_files(
     failures = 0
     for (local_path, repo_path), info in zip(files, infos):
         expected_size = expected_sizes.get(repo_path) if expected_sizes else None
+        expected_sha = expected_shas.get(repo_path) if expected_shas else None
         if not isinstance(info, dict):
             reporters.line(f"BAD\t{repo_path}\tmissing")
             failures += 1
@@ -608,10 +670,13 @@ def verify_files(
         local_size = local_path.stat().st_size if expected_size is None else expected_size
         pointer = lfs.is_lfs_pointer(client.decode_inline_content(info))
         is_lfs = info.get("is_lfs")
-        ok = remote_size == local_size and is_lfs is False and not pointer
+        remote_sha = info.get("sha")
+        sha_ok = expected_sha is None or (isinstance(remote_sha, str) and remote_sha == expected_sha)
+        ok = remote_size == local_size and is_lfs is False and not pointer and sha_ok
         status = "OK" if ok else "BAD"
+        sha_detail = f"\tsha_match={sha_ok}" if expected_sha is not None else ""
         reporters.line(
-            f"{status}\t{repo_path}\tlocal={local_size}\tremote={remote_size}\tis_lfs={is_lfs}\tpointer={pointer}"
+            f"{status}\t{repo_path}\tlocal={local_size}\tremote={remote_size}\tis_lfs={is_lfs}\tpointer={pointer}{sha_detail}"
         )
         if not ok:
             failures += 1

@@ -10,6 +10,7 @@ from typing import Any
 from . import (
     __version__,
     formatting,
+    ignore,
     inspector,
     models,
     paths,
@@ -23,17 +24,31 @@ from . import (
 from .exceptions import PreflightError, UsageError, die
 
 
-def compute_readiness_audit(files: list[tuple[Path, str]]) -> dict[str, Any]:
+def compute_readiness_audit(
+    files: list[tuple[Path, str]],
+    *,
+    health_findings: list[models.HealthFinding] | None = None,
+    scan_result: dict[str, Any] | None = None,
+    profile: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Run deep health check, secret/PII scan, and ML profiler to produce a 0-100 readiness score."""
 
-    health_findings = inspector.inspect_local_files(files, deep=True)
-    scan_res = security.scan_dataset_files(files, redact=False, apply=False)
-    scan_findings: list[models.HealthFinding] = scan_res["findings"]
-    profile = profiler.profile_dataset(files)
+    resolved_health = (
+        health_findings
+        if health_findings is not None
+        else inspector.inspect_local_files(files, deep=True)
+    )
+    resolved_scan = (
+        scan_result
+        if scan_result is not None
+        else security.scan_dataset_files(files, redact=False, apply=False)
+    )
+    scan_findings: list[models.HealthFinding] = resolved_scan["findings"]
+    resolved_profile = profile if profile is not None else profiler.profile_dataset(files)
 
-    all_findings = health_findings + scan_findings
-    health_errors = sum(1 for f in health_findings if f.severity != "warning")
-    health_warnings = sum(1 for f in health_findings if f.severity == "warning")
+    all_findings = resolved_health + scan_findings
+    health_errors = sum(1 for f in resolved_health if f.severity != "warning")
+    health_warnings = sum(1 for f in resolved_health if f.severity == "warning")
     secret_errors = sum(1 for f in scan_findings if f.severity != "warning")
     pii_warnings = sum(1 for f in scan_findings if f.severity == "warning")
 
@@ -42,9 +57,9 @@ def compute_readiness_audit(files: list[tuple[Path, str]]) -> dict[str, Any]:
     score -= min(15, health_warnings * 3)
     score -= min(50, secret_errors * 25)
     score -= min(15, pii_warnings * 4)
-    if profile["jsonlDuplicateRatio"] > 0.05:
+    if resolved_profile["jsonlDuplicateRatio"] > 0.05:
         score -= 10
-    elif profile["jsonlDuplicateRatio"] > 0.01:
+    elif resolved_profile["jsonlDuplicateRatio"] > 0.01:
         score -= 5
     score = max(0, min(100, score))
 
@@ -70,7 +85,7 @@ def compute_readiness_audit(files: list[tuple[Path, str]]) -> dict[str, Any]:
             "piiWarnings": pii_warnings,
             "totalFindings": len(all_findings),
         },
-        "profile": profile,
+        "profile": resolved_profile,
         "findings": [f.as_dict() for f in all_findings],
         "_finding_objects": all_findings,
     }
@@ -182,6 +197,7 @@ def run_local_pipeline(
     card_output: Path | None = None,
     html_output: Path | None = None,
     sarif_output: Path | None = None,
+    excludes: list[str] | None = None,
 ) -> dict[str, Any]:
     """Execute a fail-fast declarative local dataset preparation pipeline."""
 
@@ -198,6 +214,15 @@ def run_local_pipeline(
     started_all = time.monotonic()
     active_files = list(files)
     root_resolved = dataset_dir.resolve() if dataset_dir.is_dir() else None
+    cached_health: list[models.HealthFinding] | None = None
+    cached_scan: dict[str, Any] | None = None
+    cached_profile: dict[str, Any] | None = None
+
+    def _invalidate_caches() -> None:
+        nonlocal cached_health, cached_scan, cached_profile
+        cached_health = None
+        cached_scan = None
+        cached_profile = None
 
     def _rebind() -> None:
         nonlocal active_files
@@ -205,6 +230,19 @@ def run_local_pipeline(
             (snapshot.validate_local_upload_file(lp, root=root_resolved), rp)
             for lp, rp in active_files
         ]
+        _invalidate_caches()
+
+    def _refresh_from_dir() -> None:
+        nonlocal active_files
+        if root_resolved is None:
+            _rebind()
+            return
+        refreshed = snapshot.iter_files(root_resolved)
+        patterns = list(excludes or []) + ignore.load_guardignore(root_resolved)
+        if patterns:
+            refreshed, _ignored = ignore.filter_files(refreshed, patterns)
+        active_files = refreshed
+        _invalidate_caches()
 
     for step in steps:
         t0 = time.monotonic()
@@ -219,20 +257,29 @@ def run_local_pipeline(
             n = int(scan_res["totalFindings"])
             if apply and scan_res["redactedFiles"]:
                 _rebind()
+            else:
+                cached_scan = scan_res
             detail = f"{n} finding(s)"
             if n and not apply:
                 die(f"Pipeline blocked at step 'scan': {n} secret/PII finding(s).", error=PreflightError)
         elif step == "check":
             findings = inspector.inspect_local_files(active_files, deep=True)
+            cached_health = findings
             errs = [f for f in findings if f.severity != "warning"]
             detail = f"{len(errs)} error(s), {len(findings) - len(errs)} warning(s)"
             if errs:
                 die(f"Pipeline blocked at step 'check': {len(errs)} preflight error(s).", error=PreflightError)
         elif step == "stats":
             prof = profiler.profile_dataset(active_files)
+            cached_profile = prof
             detail = f"{prof['fileCount']} files, {prof['totalHuman']}, {prof['jsonlRecords']} jsonl records"
         elif step == "audit":
-            audit = compute_readiness_audit(active_files)
+            audit = compute_readiness_audit(
+                active_files,
+                health_findings=cached_health,
+                scan_result=cached_scan,
+                profile=cached_profile,
+            )
             detail = f"score={audit['score']}/100 grade={audit['grade']}"
             if html_output is not None:
                 html_output.parent.mkdir(parents=True, exist_ok=True)
@@ -247,18 +294,25 @@ def run_local_pipeline(
                 )
         elif step == "lock":
             target = lock_output or (dataset_dir / "dataset.lock.json")
-            payload = receipt.build_receipt(active_files, repo_id=repo_id, branch=branch, tool_version=__version__)
+            payload = receipt.build_receipt(
+                active_files,
+                repo_id=repo_id,
+                branch=branch,
+                tool_version=__version__,
+                exclude_path=target,
+            )
             if apply:
                 resolved, digest = receipt.write_receipt(target, payload, force=True)
                 detail = f"wrote {resolved.name} ({digest[:12]})"
             else:
-                detail = f"dry-run would write {target.name} ({len(active_files)} files)"
+                detail = f"dry-run would write {target.name} ({payload['fileCount']} files)"
         elif step == "card":
             target = card_output or (dataset_dir / "README.md")
             card_md = inspector.generate_dataset_card(dataset_dir, repo_id=repo_id)
             if apply:
                 card_bytes = card_md.encode("utf-8")
                 paths.atomic_write_bytes(target, card_bytes)
+                _refresh_from_dir()
                 detail = f"wrote {target.name} ({len(card_bytes)} bytes)"
             else:
                 detail = f"dry-run would write {target.name}"

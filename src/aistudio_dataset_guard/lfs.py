@@ -22,6 +22,16 @@ def is_lfs_pointer(text: str) -> bool:
     return cleaned.startswith("version https://git-lfs.github.com/spec/v1") and "\noid sha256:" in cleaned
 
 
+def assert_not_local_lfs_pointer(repo_path: str, data: bytes) -> None:
+    """Reject local Git LFS pointer payloads before any remote write is issued."""
+
+    if is_lfs_pointer(data[:1024].decode("utf-8", errors="ignore")):
+        die(
+            f"Refusing to upload local Git LFS pointer file instead of real data: {repo_path}",
+            error=PreflightError,
+        )
+
+
 def line_matches_lfs_extensions(line_body: str, extensions: set[str]) -> bool:
     """Return True if a .gitattributes line assigns ``filter=lfs`` to any extension in ``extensions``."""
 

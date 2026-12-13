@@ -234,11 +234,17 @@ class GuardClient:
             lfs.assert_no_blocking_lfs_rules(self.repo_id, token, sync_exts, branch=self.branch)
         uploaded_pairs: list[tuple[Path, str]] = []
         sizes: dict[str, int] = {}
+        shas: dict[str, str] = {}
+        sync_digests: dict[str, tuple[int, str, str]] = {}
         with tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024) as snap_buf:
             for item in actionable:
                 raw = local_map[item.path].read_bytes()
+                lfs.assert_not_local_lfs_pointer(item.path, raw)
                 snap_buf.write(raw)
+                blob_sha = client.git_blob_sha(raw)
                 sizes[item.path] = len(raw)
+                shas[item.path] = blob_sha
+                sync_digests[item.path] = (len(raw), receipt.sha256_bytes(raw), blob_sha)
                 del raw
             snap_buf.seek(0)
             for item in actionable:
@@ -273,6 +279,7 @@ class GuardClient:
                 uploaded_pairs,
                 token,
                 expected_sizes=sizes,
+                expected_shas=shas,
                 branch=self.branch,
                 workers=self.workers,
             )
@@ -288,7 +295,12 @@ class GuardClient:
                 if item.action != "remote_only"
             }
             payload = receipt.build_receipt(
-                files, repo_id=self.repo_id, branch=self.branch, statuses=statuses, workers=self.workers
+                files,
+                repo_id=self.repo_id,
+                branch=self.branch,
+                statuses=statuses,
+                workers=self.workers,
+                precomputed=sync_digests,
             )
             receipt.write_receipt(Path(receipt_path), payload, force=True)
         return plan
@@ -344,17 +356,31 @@ class GuardClient:
         pending_files: list[tuple[Path, str]] = []
         statuses: dict[str, str] = {}
         local_digests: dict[str, str] = {}
+        precomputed_digests: dict[str, tuple[int, str, str]] = {}
+        resume_candidates: list[tuple[Path, str, str]] = []
         for local_path, repo_path in files:
-            digest = receipt.sha256_file(local_path)
+            size, digest, blob_sha = receipt.dual_hash_file(local_path)
             local_digests[repo_path] = digest
+            precomputed_digests[repo_path] = (size, digest, blob_sha)
             if (
                 resume
                 and upload_state is not None
                 and receipt.is_completed_in_state(upload_state, repo_path, digest)
             ):
-                statuses[repo_path] = "resumed_skip"
+                resume_candidates.append((local_path, repo_path, blob_sha))
             else:
                 pending_files.append((local_path, repo_path))
+        if resume_candidates:
+            verified_skips = inspector.resolve_resumed_skips(
+                self.repo_id, token, resume_candidates, branch=self.branch, workers=self.workers
+            )
+            for local_path, repo_path, _blob_sha in resume_candidates:
+                if repo_path in verified_skips:
+                    statuses[repo_path] = "resumed_skip"
+                else:
+                    if upload_state is not None:
+                        upload_state["completed"].pop(repo_path, None)
+                    pending_files.append((local_path, repo_path))
 
         authorized = (
             inspector.preflight_upload_targets(
@@ -379,19 +405,29 @@ class GuardClient:
                 statuses[repo_path] = "skipped"
 
         if dry_run:
+            for local_path, repo_path in to_upload:
+                lfs.assert_not_local_lfs_pointer(
+                    repo_path, snapshot.read_bound_prefix(local_path, 1024)
+                )
             return [repo_path for _lp, repo_path in to_upload]
 
         effective_upload_workers = max(1, upload_workers or self.upload_workers or 1)
         uploaded: list[str] = []
         sizes: dict[str, int] = {}
+        shas: dict[str, str] = {}
         offsets: dict[str, int] = {}
         with tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024) as snap_buf:
             for local_path, repo_path in to_upload:
                 offsets[repo_path] = snap_buf.tell()
                 raw = local_path.read_bytes()
+                lfs.assert_not_local_lfs_pointer(repo_path, raw)
                 snap_buf.write(raw)
+                raw_sha256 = receipt.sha256_bytes(raw)
+                raw_blob_sha = client.git_blob_sha(raw)
                 sizes[repo_path] = len(raw)
-                local_digests[repo_path] = receipt.sha256_bytes(raw)
+                shas[repo_path] = raw_blob_sha
+                local_digests[repo_path] = raw_sha256
+                precomputed_digests[repo_path] = (len(raw), raw_sha256, raw_blob_sha)
                 del raw
             snap_buf.seek(0)
 
@@ -434,19 +470,21 @@ class GuardClient:
                     except Exception as exc:
                         with lock:
                             if upload_state is not None and resolved_state_path is not None:
-                                upload_state["failed"][rp] = str(exc)
-                                receipt.save_upload_state(resolved_state_path, upload_state)
+                                receipt.record_upload_state_entry(
+                                    resolved_state_path, upload_state, rp, error=str(exc)
+                                )
                         raise
                     with lock:
                         uploaded.append(rp)
                         statuses[rp] = "uploaded"
                         if upload_state is not None and resolved_state_path is not None:
-                            upload_state["completed"][rp] = {
-                                "sha256": local_digests[rp],
-                                "size": len(payload_bytes),
-                            }
-                            upload_state["failed"].pop(rp, None)
-                            receipt.save_upload_state(resolved_state_path, upload_state)
+                            receipt.record_upload_state_entry(
+                                resolved_state_path,
+                                upload_state,
+                                rp,
+                                sha256=local_digests[rp],
+                                size=len(payload_bytes),
+                            )
 
                 with ThreadPoolExecutor(
                     max_workers=min(effective_upload_workers, len(to_upload))
@@ -459,18 +497,20 @@ class GuardClient:
                         _send_one(repo_path, data)
                     except Exception as exc:
                         if upload_state is not None and resolved_state_path is not None:
-                            upload_state["failed"][repo_path] = str(exc)
-                            receipt.save_upload_state(resolved_state_path, upload_state)
+                            receipt.record_upload_state_entry(
+                                resolved_state_path, upload_state, repo_path, error=str(exc)
+                            )
                         raise
                     uploaded.append(repo_path)
                     statuses[repo_path] = "uploaded"
                     if upload_state is not None and resolved_state_path is not None:
-                        upload_state["completed"][repo_path] = {
-                            "sha256": local_digests[repo_path],
-                            "size": len(data),
-                        }
-                        upload_state["failed"].pop(repo_path, None)
-                        receipt.save_upload_state(resolved_state_path, upload_state)
+                        receipt.record_upload_state_entry(
+                            resolved_state_path,
+                            upload_state,
+                            repo_path,
+                            sha256=local_digests[repo_path],
+                            size=len(data),
+                        )
                     del data
 
         if verify_after and to_upload:
@@ -481,15 +521,19 @@ class GuardClient:
                 to_upload,
                 token,
                 expected_sizes=sizes,
+                expected_shas=shas,
                 branch=self.branch,
                 workers=self.workers,
                 failed_paths=failed_verify_paths,
             )
             if failed_verify_paths and upload_state is not None and resolved_state_path is not None:
                 for bad_path in failed_verify_paths:
-                    upload_state["completed"].pop(bad_path, None)
-                    upload_state["failed"][bad_path] = "post-upload verification failed"
-                receipt.save_upload_state(resolved_state_path, upload_state)
+                    receipt.record_upload_state_entry(
+                        resolved_state_path,
+                        upload_state,
+                        bad_path,
+                        error="post-upload verification failed",
+                    )
             if not lfs.verify_lfs_rules(self.repo_id, token, exts, branch=self.branch):
                 failures += 1
             if failures:
@@ -497,7 +541,12 @@ class GuardClient:
 
         if receipt_path is not None:
             payload = receipt.build_receipt(
-                files, repo_id=self.repo_id, branch=self.branch, statuses=statuses, workers=self.workers
+                files,
+                repo_id=self.repo_id,
+                branch=self.branch,
+                statuses=statuses,
+                workers=self.workers,
+                precomputed=precomputed_digests,
             )
             receipt.write_receipt(Path(receipt_path), payload, force=True)
         return uploaded
@@ -508,7 +557,13 @@ class GuardClient:
         """Generate a cryptographic dataset.lock.json for ``local_dir``."""
 
         files = self._collect(local_dir)
-        payload = receipt.build_receipt(files, repo_id=self.repo_id, branch=self.branch, workers=self.workers)
+        payload = receipt.build_receipt(
+            files,
+            repo_id=self.repo_id,
+            branch=self.branch,
+            workers=self.workers,
+            exclude_path=Path(output_path),
+        )
         return receipt.write_receipt(Path(output_path), payload, force=force)
 
     def verify_lock(self, local_dir: str | Path, lock_path: str | Path) -> list[dict[str, Any]]:
