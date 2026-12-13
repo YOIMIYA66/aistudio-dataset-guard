@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.3.0
+
+Zero-temp-disk windowed staging, NTFS/POSIX syscall deduplication, single-pass readiness audit, streaming `sample`/`fix`, and global `--cache-file` digest reuse across `lock`, `diff`, `sync`, and `upload`. Backed by strict `mypy`, `ruff`, and 305 cross-platform offline tests.
+
+### Added
+
+- Standalone verifiable SQLite digest cache (`--cache-file <path.sqlite3|.db>` in CLI and `cache_file=` in `GuardClient`) shared across `lock` (`--output`/`--verify`), `diff`, `sync`, and `upload`, enforcing `.sqlite3`/`.db` validation and dataset-root exclusion.
+- Structured upload & sync telemetry (`UploadBatchResult.telemetry`, `SyncApplyResult.telemetry`, CLI `--json` `data.telemetry`) plus AIMD throttle counters (`AdaptiveConcurrencyController.stats()`).
+
+### Changed
+
+- Replaced whole-batch `tempfile.SpooledTemporaryFile` staging in `engine.py` with hybrid bounded-memory pre-staging (`STAGE_MEMORY_BUDGET_BYTES = 16 MiB`) + prefix-verified (`read_bound_prefix(1024)`) on-demand streaming under AIMD in-flight byte budgets, eliminating temporary disk doubling while preserving all pre-write TOCTOU and LFS-pointer gates.
+- Deduplicated `lstat`/`resolve` syscalls in `snapshot.py` via single-`lstat` `_is_link_or_reparse_stat()` and recursive `os.scandir()` in `iter_files()` (~63% fewer `lstat` calls and ~6.2× faster 3,000-file mocked-network upload on Windows NTFS).
+- Fused `pipeline.compute_readiness_audit()` (and consecutive read-only `run_local_pipeline()` steps) into a single-pass streaming multi-visitor scanner with a single-decode/single-hash/single-JSON-parse JSONL fast path and exact parity with standalone `check`/`scan`/`stats`.
+- Rewrote `transform.sample_dataset_file()` (2-pass O(1)-content-memory streaming with identical seed determinism) and `sanitizer.fix_dataset_files()` (streaming inspection + atomic same-directory temp-file replacement), reducing 10 MiB JSONL peak RAM to `< 1 MiB` (`0.82 MiB` / `0.04 MiB`).
+
 ## 1.2.0
 
 Performance and scalability release: unified upload orchestration, persistent upload state, O(1)-memory streaming, and adaptive concurrency. Strict `mypy`, `ruff`, and cross-platform offline tests remain green.

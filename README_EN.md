@@ -10,13 +10,12 @@
 
 Zero extra runtime dependencies beyond `requests`, 100% backwards-compatible with the legacy single-script interface and tab-separated output protocol, and strictly typed (`mypy --strict`, PEP 561 `py.typed`).
 
-## What's New in v1.2.0
+## What's New in v1.3.0
 
-- **Unified `engine.py`**: one snapshot-bound upload & sync execution engine shared by the CLI and `GuardClient`.
-- **Persistent SQLite WAL upload state + local digest cache**: a single-connection WAL session and a verifiable digest cache keyed on 5-field `lstat` identity, so large `--resume` runs skip re-hashing unchanged files.
-- **$O(D)$ tree-index preflight / resume / verify**: `client.list_repo_tree_index()` batches remote lookups instead of querying per file.
-- **O(1)-memory streaming inspect & convert**: `check --deep` and `convert` stream files instead of loading them.
-- **AIMD concurrency + in-flight byte budget**: adaptive worker count with a 64 MiB in-flight byte cap, coupled to 429 throttling.
+- **Zero-temp-disk windowed streaming staging + telemetry**: replaces whole-batch `SpooledTemporaryFile` staging with 16 MiB bounded-memory pre-staging + prefix-verified on-demand streaming under AIMD in-flight byte budgets, exposing structured `data.telemetry` in `--json` reports.
+- **NTFS/POSIX syscall deduplication**: single-`lstat` reparse checks and recursive `os.scandir()` in `snapshot.py` cut `lstat` syscalls by ~63% while keeping every symlink, root-escape, and TOCTOU identity guard intact.
+- **Single-pass readiness audit & streaming `sample`/`fix`**: `audit` fuses health, security, and profile scanning into one streaming pass; `sample` and `fix` run in O(1) content memory with atomic temp-file replacement.
+- **Global verifiable `--cache-file` digest cache**: share one SQLite `.sqlite3`/`.db` digest cache across `lock`, `diff`, `sync`, and `upload` (CLI & `GuardClient`) so unchanged files skip re-hashing.
 
 ## Installation
 
@@ -89,7 +88,7 @@ Add to your dataset repository's `.pre-commit-config.yaml`:
 ```yaml
 repos:
   - repo: https://github.com/YOIMIYA66/aistudio-dataset-guard
-    rev: v1.2.0
+    rev: v1.3.0
     hooks:
       - id: aistudio-guard-check
 ```
