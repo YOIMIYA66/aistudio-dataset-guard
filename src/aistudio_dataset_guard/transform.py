@@ -15,7 +15,7 @@ from collections.abc import Generator
 from pathlib import Path
 from typing import IO, Any
 
-from . import config, paths, snapshot
+from . import config, snapshot
 from .exceptions import UsageError, die
 from .inspector import open_bound_file
 
@@ -278,33 +278,38 @@ def sample_dataset_file(
     resolved_out.parent.mkdir(parents=True, exist_ok=True)
 
     is_tabular = suffix in {".csv", ".tsv"}
+    delimiter = "\t" if suffix == ".tsv" else ","
     header: bytes | None = None
-    data_lines: list[bytes] = []
+    total_records = 0
     if is_tabular:
-        delimiter = "\t" if suffix == ".tsv" else ","
         try:
-            with resolved_in.open("r", encoding="utf-8-sig", newline="") as handle:
-                rows = list(csv.reader(handle, delimiter=delimiter))
+            with open_bound_file(
+                resolved_in, lambda: resolved_in.open("r", encoding="utf-8-sig", newline="")
+            ) as handle:
+                rows = csv.reader(handle, delimiter=delimiter)
+                header_row = next(rows, None)
+                if header_row is not None:
+                    header = _csv_row_bytes(header_row, delimiter)
+                    total_records = sum(1 for row in rows if row)
         except (UnicodeDecodeError, csv.Error) as exc:
             die(f"Malformed tabular file {resolved_in.name}: {exc}", error=UsageError)
-        if rows:
-            header = _csv_row_bytes(rows[0], delimiter)
-            data_lines = [_csv_row_bytes(row, delimiter) for row in rows[1:] if row]
     else:
-        raw_lines = resolved_in.read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n").splitlines()
-        data_lines = [line for line in raw_lines if line.strip()]
+        with open_bound_file(resolved_in, lambda: resolved_in.open("rb")) as handle:
+            for raw_line in handle:
+                for line in raw_line.replace(b"\r\n", b"\n").replace(b"\r", b"\n").splitlines():
+                    if line.strip():
+                        total_records += 1
 
     rng = random.Random(seed)
-    indices = list(range(len(data_lines)))
+    indices = list(range(total_records))
     rng.shuffle(indices)
 
-    val_written = 0
-    val_path_str: str | None = None
+    val_idx: set[int] = set()
+    chosen_set: set[int] = set()
+    resolved_val: Path | None = None
     if val_ratio is not None:
-        val_count = max(1, int(round(len(data_lines) * val_ratio))) if len(data_lines) > 1 else 0
+        val_count = max(1, int(round(total_records * val_ratio))) if total_records > 1 else 0
         val_idx = set(indices[:val_count])
-        train_lines = [data_lines[i] for i in range(len(data_lines)) if i not in val_idx]
-        val_lines = [data_lines[i] for i in range(len(data_lines)) if i in val_idx]
         if val_output is not None and val_output.is_symlink():
             die(f"Refusing to write val output through symbolic link: {val_output}", error=UsageError)
         resolved_val = (
@@ -315,33 +320,108 @@ def sample_dataset_file(
         if resolved_val.exists() and not force:
             die(f"Refusing to overwrite existing val file: {resolved_val}. Pass --force.", error=UsageError)
         resolved_val.parent.mkdir(parents=True, exist_ok=True)
-        val_payload = (([header] if header is not None else []) + val_lines)
-        if is_tabular:
-            val_bytes = b"".join(val_payload)
-        else:
-            val_bytes = b"\n".join(val_payload) + (b"\n" if val_payload else b"")
-        paths.atomic_write_bytes(resolved_val, val_bytes)
-        val_written = len(val_lines)
-        val_path_str = str(resolved_val)
-        selected_lines = train_lines
     else:
-        target_k = n if n is not None else max(1, int(round(len(data_lines) * (ratio or 1.0))))
-        target_k = min(target_k, len(data_lines))
-        chosen = sorted(indices[:target_k])
-        selected_lines = [data_lines[i] for i in chosen]
+        target_k = n if n is not None else max(1, int(round(total_records * (ratio or 1.0))))
+        chosen_set = set(indices[: min(target_k, total_records)])
 
-    out_payload = (([header] if header is not None else []) + selected_lines)
-    if is_tabular:
-        out_bytes = b"".join(out_payload)
-    else:
-        out_bytes = b"\n".join(out_payload) + (b"\n" if out_payload else b"")
-    paths.atomic_write_bytes(resolved_out, out_bytes)
+    tmp_out: Path | None = None
+    tmp_val: Path | None = None
+    written_records = 0
+    val_written = 0
+    try:
+        with contextlib.ExitStack() as stack:
+            out_dst = stack.enter_context(
+                tempfile.NamedTemporaryFile(
+                    mode="wb",
+                    dir=resolved_out.parent,
+                    prefix=f".{resolved_out.name}.",
+                    suffix=".tmp",
+                    delete=False,
+                )
+            )
+            tmp_out = Path(out_dst.name)
+            val_dst: IO[bytes] | None = None
+            if resolved_val is not None:
+                val_dst = stack.enter_context(
+                    tempfile.NamedTemporaryFile(
+                        mode="wb",
+                        dir=resolved_val.parent,
+                        prefix=f".{resolved_val.name}.",
+                        suffix=".tmp",
+                        delete=False,
+                    )
+                )
+                tmp_val = Path(val_dst.name)
+            if header is not None:
+                out_dst.write(header)
+                if val_dst is not None:
+                    val_dst.write(header)
+
+            record_index = 0
+            if is_tabular:
+                try:
+                    with open_bound_file(
+                        resolved_in,
+                        lambda: resolved_in.open("r", encoding="utf-8-sig", newline=""),
+                    ) as handle:
+                        rows = csv.reader(handle, delimiter=delimiter)
+                        next(rows, None)
+                        for row in rows:
+                            if not row:
+                                continue
+                            encoded = _csv_row_bytes(row, delimiter)
+                            if val_dst is not None:
+                                if record_index in val_idx:
+                                    val_dst.write(encoded)
+                                    val_written += 1
+                                else:
+                                    out_dst.write(encoded)
+                                    written_records += 1
+                            elif record_index in chosen_set:
+                                out_dst.write(encoded)
+                                written_records += 1
+                            record_index += 1
+                except (UnicodeDecodeError, csv.Error) as exc:
+                    die(f"Malformed tabular file {resolved_in.name}: {exc}", error=UsageError)
+            else:
+                with open_bound_file(resolved_in, lambda: resolved_in.open("rb")) as handle:
+                    for raw_line in handle:
+                        normalized = raw_line.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+                        for line in normalized.splitlines():
+                            if not line.strip():
+                                continue
+                            if val_dst is not None:
+                                if record_index in val_idx:
+                                    val_dst.write(line + b"\n")
+                                    val_written += 1
+                                else:
+                                    out_dst.write(line + b"\n")
+                                    written_records += 1
+                            elif record_index in chosen_set:
+                                out_dst.write(line + b"\n")
+                                written_records += 1
+                            record_index += 1
+            out_dst.flush()
+            if val_dst is not None:
+                val_dst.flush()
+        if tmp_val is not None and resolved_val is not None:
+            os.replace(tmp_val, resolved_val)
+            tmp_val = None
+        assert tmp_out is not None
+        os.replace(tmp_out, resolved_out)
+        tmp_out = None
+    finally:
+        if tmp_out is not None:
+            tmp_out.unlink(missing_ok=True)
+        if tmp_val is not None:
+            tmp_val.unlink(missing_ok=True)
+
     return {
         "input": str(resolved_in),
         "output": str(resolved_out),
-        "totalRecords": len(data_lines),
-        "writtenRecords": len(selected_lines),
-        "valOutput": val_path_str,
+        "totalRecords": total_records,
+        "writtenRecords": written_records,
+        "valOutput": str(resolved_val) if resolved_val is not None else None,
         "valRecords": val_written,
         "seed": seed,
     }

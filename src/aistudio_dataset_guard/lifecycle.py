@@ -19,6 +19,7 @@ def _snapshot_entries_from_source(
     *,
     excludes: list[str] | None = None,
     workers: int = config.DEFAULT_WORKERS,
+    digest_cache: receipt.LocalDigestCache | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Load a normalized ``{repo_path: {size, gitBlobSha, sha256}}`` map from a dir or lockfile."""
 
@@ -43,7 +44,11 @@ def _snapshot_entries_from_source(
 
     def _hash_one(item: tuple[Path, str]) -> tuple[str, dict[str, Any]]:
         local_path, repo_path = item
-        size, sha256_hex, git_sha = receipt.dual_hash_file(local_path)
+        size, sha256_hex, git_sha = (
+            digest_cache.get_or_compute(local_path)
+            if digest_cache is not None
+            else receipt.dual_hash_file(local_path)
+        )
         return (
             repo_path,
             {
@@ -66,11 +71,27 @@ def diff_snapshots(
     *,
     excludes: list[str] | None = None,
     workers: int = config.DEFAULT_WORKERS,
+    cache_file: Path | None = None,
 ) -> dict[str, Any]:
     """Compare two dataset snapshots (directories or dataset.lock.json files)."""
 
-    left = _snapshot_entries_from_source(source_a, excludes=excludes, workers=workers)
-    right = _snapshot_entries_from_source(source_b, excludes=excludes, workers=workers)
+    cache_path = receipt.validate_digest_cache_path(cache_file) if cache_file is not None else None
+    if cache_path is not None:
+        dir_roots = [
+            p.resolve()
+            for p in (source_a, source_b)
+            if p.exists() and not p.is_symlink() and p.is_dir()
+        ]
+        with receipt.open_digest_cache(cache_path, dataset_roots=dir_roots) as digest_cache:
+            left = _snapshot_entries_from_source(
+                source_a, excludes=excludes, workers=workers, digest_cache=digest_cache
+            )
+            right = _snapshot_entries_from_source(
+                source_b, excludes=excludes, workers=workers, digest_cache=digest_cache
+            )
+    else:
+        left = _snapshot_entries_from_source(source_a, excludes=excludes, workers=workers)
+        right = _snapshot_entries_from_source(source_b, excludes=excludes, workers=workers)
 
     all_paths = sorted(set(left) | set(right))
     items: list[dict[str, Any]] = []

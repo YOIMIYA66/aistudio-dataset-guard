@@ -10,6 +10,7 @@ import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 from . import (
     __version__,
@@ -844,6 +845,10 @@ def _cmd_sync(rest: list[str]) -> None:
     )
     parser.add_argument("--exclude", action="append", default=[])
     parser.add_argument("--receipt", help="Write a cryptographic JSON receipt after --apply")
+    parser.add_argument(
+        "--cache-file",
+        help="Optional SQLite (.sqlite3/.db) verifiable digest cache to accelerate repeated sync plans",
+    )
     parser.add_argument("--format", choices=("tab", "table"), default="tab")
     parser.add_argument(
         "--apply",
@@ -885,7 +890,14 @@ def _cmd_sync(rest: list[str]) -> None:
     workers = max(1, args.workers or proj.workers or config.DEFAULT_WORKERS)
     upload_workers = max(1, args.upload_workers or proj.upload_workers or 1)
 
-    plan = inspector.build_sync_plan(repo_id, token, files, branch=branch, workers=workers)
+    cache_path = receipt.validate_digest_cache_path(Path(args.cache_file)) if args.cache_file else None
+    if cache_path is not None:
+        with receipt.open_digest_cache(cache_path, dataset_root=root) as digest_cache:
+            plan = inspector.build_sync_plan(
+                repo_id, token, files, branch=branch, workers=workers, digest_cache=digest_cache
+            )
+    else:
+        plan = inspector.build_sync_plan(repo_id, token, files, branch=branch, workers=workers)
     summary = plan.summary()
     reporters.set_data(
         {
@@ -1038,6 +1050,10 @@ def _cmd_lock(rest: list[str]) -> None:
     parser.add_argument("--workers", type=int, help="Concurrent hashing workers for lockfile creation")
     parser.add_argument("--exclude", action="append", default=[])
     parser.add_argument("--force", action="store_true", help="Allow overwriting --output")
+    parser.add_argument(
+        "--cache-file",
+        help="Optional SQLite (.sqlite3/.db) verifiable digest cache to accelerate repeated lock/verify runs",
+    )
     parser.add_argument("--json", action="store_true", help="Emit one JSON report on stdout")
     args = parser.parse_args(rest)
     if args.json:
@@ -1045,6 +1061,10 @@ def _cmd_lock(rest: list[str]) -> None:
 
     if args.remote and not args.verify:
         die("--remote is only valid with --verify.", error=UsageError)
+    if args.remote and args.cache_file:
+        die("--cache-file is not used by remote lockfile verification.", error=UsageError)
+
+    cache_path = receipt.validate_digest_cache_path(Path(args.cache_file)) if args.cache_file else None
 
     start_dir = Path(args.path) if args.path and Path(args.path).exists() else None
     proj = ignore.load_project_config(start_dir)
@@ -1075,21 +1095,48 @@ def _cmd_lock(rest: list[str]) -> None:
         repo_id = args.repo_id or proj.repo_id
         branch = args.branch or proj.branch or config.default_branch()
         workers = max(1, args.workers or proj.workers or config.DEFAULT_WORKERS)
-        payload = receipt.build_receipt(
-            files,
-            repo_id=repo_id,
-            branch=branch,
-            tool_version=__version__,
-            workers=workers,
-            exclude_path=Path(args.output),
-        )
+        dataset_root = Path(args.path) if Path(args.path).is_dir() else None
+
+        def _build_payload(digest_cache: receipt.LocalDigestCache | None) -> dict[str, Any]:
+            return receipt.build_receipt(
+                files,
+                repo_id=repo_id,
+                branch=branch,
+                tool_version=__version__,
+                workers=workers,
+                exclude_path=Path(args.output),
+                digest_cache=digest_cache,
+            )
+
+        if cache_path is not None:
+            with receipt.open_digest_cache(cache_path, dataset_root=dataset_root) as digest_cache:
+                payload = _build_payload(digest_cache)
+        else:
+            payload = _build_payload(None)
         resolved, digest = receipt.write_receipt(Path(args.output), payload, force=args.force)
         reporters.line(f"LOCK_WRITTEN\t{resolved}\tfiles={payload['fileCount']}")
         reporters.line(f"LOCK_SHA256\t{digest}")
         return
 
     lock_payload = receipt.load_receipt(Path(args.verify))
-    drifts = receipt.verify_against_lock(files, lock_payload, lock_file_path=Path(args.verify))
+    workers = max(1, args.workers or proj.workers or config.DEFAULT_WORKERS)
+    dataset_root = Path(args.path) if Path(args.path).is_dir() else None
+    if cache_path is not None:
+        with receipt.open_digest_cache(cache_path, dataset_root=dataset_root) as digest_cache:
+            drifts = receipt.verify_against_lock(
+                files,
+                lock_payload,
+                lock_file_path=Path(args.verify),
+                workers=workers,
+                digest_cache=digest_cache,
+            )
+    else:
+        drifts = receipt.verify_against_lock(
+            files,
+            lock_payload,
+            lock_file_path=Path(args.verify),
+            workers=workers,
+        )
     for drift in drifts:
         reporters.line(f"LOCK_DRIFT\t{drift['kind']}\t{drift['path']}\t{drift['detail']}")
     if drifts:
@@ -1501,6 +1548,10 @@ def _cmd_diff(rest: list[str]) -> None:
     parser.add_argument("source_a", help="Baseline directory or dataset.lock.json")
     parser.add_argument("source_b", help="Target directory or dataset.lock.json")
     parser.add_argument("--exclude", action="append", default=[])
+    parser.add_argument(
+        "--cache-file",
+        help="Optional SQLite (.sqlite3/.db) verifiable digest cache to accelerate repeated diffs",
+    )
     parser.add_argument("--format", choices=("tab", "table"), default="tab")
     parser.add_argument("--json", action="store_true", help="Emit one JSON report on stdout")
     args = parser.parse_args(rest)
@@ -1510,8 +1561,11 @@ def _cmd_diff(rest: list[str]) -> None:
     proj = ignore.load_project_config()
     excludes = list(proj.ignore) + list(args.exclude or [])
     workers = max(1, proj.workers or config.DEFAULT_WORKERS)
+    diff_kwargs: dict[str, Any] = {}
+    if args.cache_file:
+        diff_kwargs["cache_file"] = Path(args.cache_file)
     result = lifecycle.diff_snapshots(
-        Path(args.source_a), Path(args.source_b), excludes=excludes, workers=workers
+        Path(args.source_a), Path(args.source_b), excludes=excludes, workers=workers, **diff_kwargs
     )
     reporters.set_data(result)
     s = result["summary"]

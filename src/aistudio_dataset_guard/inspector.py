@@ -357,6 +357,7 @@ def build_sync_plan(
     *,
     branch: str = config.DEFAULT_BRANCH,
     workers: int = config.DEFAULT_WORKERS,
+    digest_cache: receipt.LocalDigestCache | None = None,
 ) -> models.SyncPlan:
     """Compare bound local files against remote repository contents using Git blob SHAs."""
 
@@ -370,6 +371,9 @@ def build_sync_plan(
 
     def _hash_one(item: tuple[Path, str]) -> tuple[str, str, int]:
         local_path, repo_path = item
+        if digest_cache is not None:
+            size, _sha256, local_sha = digest_cache.get_or_compute(local_path)
+            return repo_path, local_sha, size
         size = local_path.stat().st_size
         return repo_path, client.git_blob_sha_file(local_path), size
 
@@ -578,13 +582,21 @@ BATCH_TREE_INDEX_THRESHOLD = 8
 
 
 def precompute_local_digests(
-    files: list[tuple[Path, str]], *, workers: int = 1
+    files: list[tuple[Path, str]],
+    *,
+    workers: int = 1,
+    digest_cache: receipt.LocalDigestCache | None = None,
 ) -> dict[str, tuple[int, str, str]]:
     """Hash each bound file once, optionally in parallel."""
 
     def _hash_one(item: tuple[Path, str]) -> tuple[str, tuple[int, str, str]]:
         local_path, repo_path = item
-        return repo_path, receipt.dual_hash_file(local_path)
+        digest = (
+            digest_cache.get_or_compute(local_path)
+            if digest_cache is not None
+            else receipt.dual_hash_file(local_path)
+        )
+        return repo_path, digest
 
     if workers > 1 and len(files) > 1:
         with ThreadPoolExecutor(max_workers=min(workers, len(files))) as pool:
