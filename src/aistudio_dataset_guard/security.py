@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import models, paths
+from . import models, parquet_io, paths
 from .exceptions import UsageError, die
 
 TEXT_SCAN_EXTENSIONS = frozenset(
@@ -136,6 +136,33 @@ def redact_text(text: str, *, rules: tuple[ScanRule, ...] = DEFAULT_RULES) -> st
     return text
 
 
+def _record_rule_matches(
+    findings: list[models.HealthFinding],
+    counts_by_rule: dict[str, int],
+    repo_path: str,
+    location: str,
+    text: str,
+    rules: tuple[ScanRule, ...],
+) -> int:
+    hits = 0
+    for rule in rules:
+        for match in rule.pattern.finditer(text):
+            matched = match.group(0)
+            if rule.validator is not None and not rule.validator(matched):
+                continue
+            hits += 1
+            counts_by_rule[rule.rule_id] = counts_by_rule.get(rule.rule_id, 0) + 1
+            findings.append(
+                models.HealthFinding(
+                    path=repo_path,
+                    severity=rule.severity,
+                    code=rule.rule_id,
+                    message=f"{location}: detected {rule.rule_id} ({_mask_preview(matched)})",
+                )
+            )
+    return hits
+
+
 def scan_dataset_files(
     files: list[tuple[Path, str]],
     *,
@@ -150,6 +177,28 @@ def scan_dataset_files(
     redacted_files: list[dict[str, Any]] = []
 
     for local_path, repo_path in files:
+        if local_path.suffix.lower() == ".parquet":
+            if not parquet_io.has_pyarrow():
+                continue
+            file_hits = 0
+            for row_no, col_name, text_val in parquet_io.iter_parquet_text_values(local_path):
+                file_hits += _record_rule_matches(
+                    findings,
+                    counts_by_rule,
+                    repo_path,
+                    f"row {row_no} ({col_name})",
+                    text_val,
+                    rules,
+                )
+            if redact and file_hits:
+                if apply:
+                    die(
+                        f"In-place redaction is not supported for Parquet file {repo_path}; "
+                        "convert to JSONL, redact, and convert back.",
+                        error=UsageError,
+                    )
+                redacted_files.append({"path": repo_path, "redactions": file_hits, "applied": False})
+            continue
         if local_path.suffix.lower() not in TEXT_SCAN_EXTENSIONS:
             continue
         if _is_empty_or_binary(local_path):
@@ -159,24 +208,9 @@ def scan_dataset_files(
         with local_path.open("r", encoding="utf-8", errors="replace", newline="") as handle:
             for line_no, raw_line in enumerate(handle, start=1):
                 line = raw_line.rstrip("\r\n")
-                for rule in rules:
-                    for match in rule.pattern.finditer(line):
-                        matched = match.group(0)
-                        if rule.validator is not None and not rule.validator(matched):
-                            continue
-                        file_hits += 1
-                        counts_by_rule[rule.rule_id] = counts_by_rule.get(rule.rule_id, 0) + 1
-                        findings.append(
-                            models.HealthFinding(
-                                path=repo_path,
-                                severity=rule.severity,
-                                code=rule.rule_id,
-                                message=(
-                                    f"line {line_no}: detected {rule.rule_id} "
-                                    f"({_mask_preview(matched)})"
-                                ),
-                            )
-                        )
+                file_hits += _record_rule_matches(
+                    findings, counts_by_rule, repo_path, f"line {line_no}", line, rules
+                )
 
         if redact and file_hits:
             if apply and local_path.is_symlink():

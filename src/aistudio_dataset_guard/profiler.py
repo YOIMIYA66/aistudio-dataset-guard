@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from . import config, formatting
+from . import config, formatting, parquet_io
 
 config.ensure_csv_field_size_limit()
 
@@ -167,6 +167,10 @@ def profile_dataset(files: list[tuple[Path, str]], *, workers: int = 1) -> dict[
             entry["profile"] = _profile_jsonl(local_path)
         elif suffix in {".csv", ".tsv"}:
             entry["profile"] = _profile_tabular(local_path, "\t" if suffix == ".tsv" else ",")
+        elif suffix == ".parquet":
+            detail = parquet_io.profile_parquet_file(local_path)
+            if detail is not None:
+                entry["profile"] = detail
         return entry
 
     if workers > 1 and len(ordered) > 1:
@@ -182,6 +186,7 @@ def profile_dataset(files: list[tuple[Path, str]], *, workers: int = 1) -> dict[
     total_jsonl_dupes = 0
     total_est_tokens = 0
     total_tabular_rows = 0
+    total_parquet_rows = 0
 
     for entry in file_profiles:
         size = int(entry["bytes"])
@@ -194,6 +199,9 @@ def profile_dataset(files: list[tuple[Path, str]], *, workers: int = 1) -> dict[
             if detail.get("format") == "jsonl":
                 total_jsonl_records += int(detail["records"])
                 total_jsonl_dupes += int(detail["duplicates"])
+                total_est_tokens += int(detail["estimatedTokens"])
+            elif detail.get("format") == "parquet":
+                total_parquet_rows += int(detail["rows"])
                 total_est_tokens += int(detail["estimatedTokens"])
             else:
                 total_tabular_rows += int(detail["rows"])
@@ -218,6 +226,7 @@ def profile_dataset(files: list[tuple[Path, str]], *, workers: int = 1) -> dict[
         else 0.0,
         "estimatedTokens": total_est_tokens,
         "tabularRows": total_tabular_rows,
+        "parquetRows": total_parquet_rows,
         "extensions": extensions,
         "files": file_profiles,
     }
@@ -241,6 +250,8 @@ def render_stats_markdown(profile: dict[str, Any]) -> str:
         )
     if profile["tabularRows"]:
         lines.append(f"- **CSV/TSV Rows**: {profile['tabularRows']:,}")
+    if profile.get("parquetRows"):
+        lines.append(f"- **Parquet Rows**: {profile['parquetRows']:,}")
 
     lines.extend(["", "## Extension Breakdown", "", "| Extension | Files | Size | Share |", "| --- | ---: | ---: | ---: |"])
     for ext in profile["extensions"]:
@@ -261,6 +272,12 @@ def render_stats_markdown(profile: dict[str, Any]) -> str:
                     f"{prof['duplicates']:,} dupes), chars min/p50/p95/max = "
                     f"{cl['min']}/{cl['p50']}/{cl['p95']}/{cl['max']}, "
                     f"~{prof['estimatedTokens']:,} tokens"
+                )
+            elif prof["format"] == "parquet":
+                lines.append(
+                    f"- **`{item['path']}`** ({formatting.human_bytes(item['bytes'])}): "
+                    f"{prof['rows']:,} rows x {prof['columnCount']} cols "
+                    f"({prof['rowGroups']} row groups), ~{prof['estimatedTokens']:,} tokens"
                 )
             else:
                 trunc_note = ", TRUNCATED" if prof.get("truncated") else ""

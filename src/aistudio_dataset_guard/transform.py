@@ -15,11 +15,11 @@ from collections.abc import Generator
 from pathlib import Path
 from typing import IO, Any
 
-from . import config, snapshot
+from . import config, parquet_io, snapshot
 from .exceptions import UsageError, die
 from .inspector import open_bound_file
 
-SUPPORTED_TARGETS = frozenset({"jsonl", "csv", "tsv", "openai", "sharegpt"})
+SUPPORTED_TARGETS = frozenset({"jsonl", "csv", "tsv", "openai", "sharegpt", "parquet"})
 
 
 config.ensure_csv_field_size_limit()
@@ -88,8 +88,11 @@ def _iter_records(input_path: Path) -> Generator[dict[str, Any], None, None]:
             die(f"JSON input {input_path.name} must be a list of objects.", error=UsageError)
         yield from parsed
         return
+    if suffix == ".parquet":
+        yield from parquet_io.iter_parquet_records(input_path)
+        return
     die(
-        f"Unsupported input format: {input_path.name} (supported: .jsonl, .json, .csv, .tsv).",
+        f"Unsupported input format: {input_path.name} (supported: .jsonl, .json, .csv, .tsv, .parquet).",
         error=UsageError,
     )
 
@@ -207,25 +210,36 @@ def convert_dataset_file(
             f"Refusing to overwrite existing file: {resolved_out}. Pass --force to replace it.",
             error=UsageError,
         )
+    if fmt == "parquet":
+        parquet_io.require_pyarrow()
     resolved_out.parent.mkdir(parents=True, exist_ok=True)
 
     record_count = 0
     tmp_path: Path | None = None
     try:
-        with tempfile.NamedTemporaryFile(
-            mode="wb",
-            dir=resolved_out.parent,
-            prefix=f".{resolved_out.name}.",
-            suffix=".tmp",
-            delete=False,
-        ) as dst:
-            tmp_path = Path(dst.name)
-            if fmt in {"jsonl", "openai", "sharegpt"}:
-                record_count = _write_line_records(dst, resolved_in, fmt)
-            else:
-                record_count = _write_tabular_records(
-                    dst, resolved_in, "\t" if fmt == "tsv" else ","
-                )
+        if fmt == "parquet":
+            fd, tmp_name = tempfile.mkstemp(
+                dir=resolved_out.parent, prefix=f".{resolved_out.name}.", suffix=".tmp"
+            )
+            os.close(fd)
+            tmp_path = Path(tmp_name)
+            record_count = parquet_io.write_parquet_records(tmp_path, _iter_records(resolved_in))
+        else:
+            with tempfile.NamedTemporaryFile(
+                mode="wb",
+                dir=resolved_out.parent,
+                prefix=f".{resolved_out.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as dst:
+                tmp_path = Path(dst.name)
+                if fmt in {"jsonl", "openai", "sharegpt"}:
+                    record_count = _write_line_records(dst, resolved_in, fmt)
+                else:
+                    record_count = _write_tabular_records(
+                        dst, resolved_in, "\t" if fmt == "tsv" else ","
+                    )
+        assert tmp_path is not None
         bytes_written = tmp_path.stat().st_size
         os.replace(tmp_path, resolved_out)
         tmp_path = None
