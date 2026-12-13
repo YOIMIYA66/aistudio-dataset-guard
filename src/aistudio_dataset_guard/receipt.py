@@ -7,7 +7,7 @@ import hashlib
 import json
 import sqlite3
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
@@ -20,8 +20,6 @@ LOCKFILE_SCHEMA = 1
 STATE_SCHEMA = 1
 DEFAULT_STATE_FILENAME = ".aistudio-guard-state.json"
 SQLITE_STATE_SUFFIXES = frozenset({".sqlite3", ".db"})
-
-
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -81,6 +79,7 @@ def build_receipt(
     workers: int = 1,
     precomputed: dict[str, tuple[int, str, str]] | None = None,
     exclude_path: Path | None = None,
+    digest_cache: LocalDigestCache | None = None,
 ) -> dict[str, Any]:
     """Build a deterministic cryptographic receipt/lockfile using O(1)-memory streaming hashing."""
 
@@ -98,6 +97,8 @@ def build_receipt(
         local_path, repo_path = item
         if precomputed is not None and repo_path in precomputed:
             size, digest_sha256, git_sha = precomputed[repo_path]
+        elif digest_cache is not None:
+            size, digest_sha256, git_sha = digest_cache.get_or_compute(local_path)
         else:
             size, digest_sha256, git_sha = dual_hash_file(local_path)
         entry: dict[str, Any] = {
@@ -177,6 +178,8 @@ def verify_against_lock(
     lock_payload: dict[str, Any],
     *,
     lock_file_path: Path | None = None,
+    workers: int = 1,
+    digest_cache: LocalDigestCache | None = None,
 ) -> list[dict[str, str]]:
     """Compare local ``files`` against ``lock_payload`` and return a list of drift dicts."""
 
@@ -191,34 +194,44 @@ def verify_against_lock(
         for local_path, repo_path in files
         if resolved_lock is None or local_path.resolve() != resolved_lock
     }
-    drifts: list[dict[str, str]] = []
 
-    for repo_path in sorted(expected):
+    def _verify_expected(repo_path: str) -> list[dict[str, str]]:
         entry = expected[repo_path]
         if repo_path not in actual_map:
-            drifts.append({"path": repo_path, "kind": "missing", "detail": "file missing locally"})
-            continue
+            return [{"path": repo_path, "kind": "missing", "detail": "file missing locally"}]
         local_path = actual_map[repo_path]
         actual_size = local_path.stat().st_size
         expected_size = entry.get("size")
         if expected_size is not None and actual_size != int(expected_size):
-            drifts.append(
+            return [
                 {
                     "path": repo_path,
                     "kind": "modified",
                     "detail": f"size expected={expected_size} actual={actual_size}",
                 }
-            )
-            continue
-        actual_sha = sha256_file(local_path)
+            ]
+        actual_sha = (
+            digest_cache.get_or_compute(local_path)[1]
+            if digest_cache is not None
+            else sha256_file(local_path)
+        )
         if actual_sha != entry.get("sha256"):
-            drifts.append(
+            return [
                 {
                     "path": repo_path,
                     "kind": "modified",
                     "detail": f"sha256 expected={entry.get('sha256')} actual={actual_sha}",
                 }
-            )
+            ]
+        return []
+
+    ordered_expected = sorted(expected)
+    if workers > 1 and len(ordered_expected) > 1:
+        with ThreadPoolExecutor(max_workers=min(workers, len(ordered_expected))) as pool:
+            expected_results = list(pool.map(_verify_expected, ordered_expected))
+        drifts = [drift for result in expected_results for drift in result]
+    else:
+        drifts = [drift for repo_path in ordered_expected for drift in _verify_expected(repo_path)]
 
     for repo_path in sorted(actual_map):
         if repo_path not in expected:
@@ -285,6 +298,17 @@ def _is_sqlite_state_path(state_path: Path) -> bool:
     return state_path.suffix.lower() in SQLITE_STATE_SUFFIXES
 
 
+def validate_digest_cache_path(cache_path: Path | None) -> Path | None:
+    if cache_path is None:
+        return None
+    if not _is_sqlite_state_path(cache_path):
+        die(
+            f"Digest cache file must end with .sqlite3 or .db: {cache_path}",
+            error=UsageError,
+        )
+    return cache_path
+
+
 def _connect_state_db(resolved: Path, *, check_same_thread: bool = True) -> sqlite3.Connection:
     conn = sqlite3.connect(str(resolved), check_same_thread=check_same_thread)
     conn.execute("PRAGMA journal_mode=WAL")
@@ -343,6 +367,7 @@ class LocalDigestCache:
         *,
         read_only: bool = False,
         dataset_root: Path | None = None,
+        dataset_roots: Sequence[Path] | None = None,
     ) -> None:
         self.hits = 0
         self.misses = 0
@@ -362,6 +387,8 @@ class LocalDigestCache:
             )
         resolved = db_path.resolve()
         _reject_sqlite_state_in_dataset_root(resolved, dataset_root)
+        for root in dataset_roots or ():
+            _reject_sqlite_state_in_dataset_root(resolved, root)
         self._resolved = resolved
         if read_only:
             if not resolved.exists():
@@ -516,8 +543,14 @@ def open_digest_cache(
     *,
     read_only: bool = False,
     dataset_root: Path | None = None,
+    dataset_roots: Sequence[Path] | None = None,
 ) -> Iterator[LocalDigestCache]:
-    cache = LocalDigestCache(db_path, read_only=read_only, dataset_root=dataset_root)
+    cache = LocalDigestCache(
+        db_path,
+        read_only=read_only,
+        dataset_root=dataset_root,
+        dataset_roots=dataset_roots,
+    )
     try:
         yield cache
     finally:
