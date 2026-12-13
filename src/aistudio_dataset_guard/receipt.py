@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,7 @@ from .exceptions import ManifestAuthError, UsageError, die
 LOCKFILE_SCHEMA = 1
 STATE_SCHEMA = 1
 DEFAULT_STATE_FILENAME = ".aistudio-guard-state.json"
+SQLITE_STATE_SUFFIXES = frozenset({".sqlite3", ".db"})
 
 
 
@@ -66,10 +68,6 @@ def dual_hash_file(
     return size, sha256_h.hexdigest(), git_h.hexdigest()
 
 
-def _sha256_bytes(data: bytes) -> str:
-    return sha256_bytes(data)
-
-
 def build_receipt(
     files: list[tuple[Path, str]],
     *,
@@ -78,14 +76,27 @@ def build_receipt(
     tool_version: str | None = None,
     statuses: dict[str, str] | None = None,
     workers: int = 1,
+    precomputed: dict[str, tuple[int, str, str]] | None = None,
+    exclude_path: Path | None = None,
 ) -> dict[str, Any]:
     """Build a deterministic cryptographic receipt/lockfile using O(1)-memory streaming hashing."""
 
-    ordered = sorted(files, key=lambda item: item[1])
+    resolved_exclude = exclude_path.resolve() if exclude_path is not None else None
+    ordered = sorted(
+        (
+            item
+            for item in files
+            if resolved_exclude is None or item[0].resolve() != resolved_exclude
+        ),
+        key=lambda item: item[1],
+    )
 
     def _hash_entry(item: tuple[Path, str]) -> dict[str, Any]:
         local_path, repo_path = item
-        size, digest_sha256, git_sha = dual_hash_file(local_path)
+        if precomputed is not None and repo_path in precomputed:
+            size, digest_sha256, git_sha = precomputed[repo_path]
+        else:
+            size, digest_sha256, git_sha = dual_hash_file(local_path)
         entry: dict[str, Any] = {
             "path": repo_path,
             "size": size,
@@ -267,10 +278,77 @@ def verify_remote_against_lock(
     return drifts
 
 
+def _is_sqlite_state_path(state_path: Path) -> bool:
+    return state_path.suffix.lower() in SQLITE_STATE_SUFFIXES
+
+
+def _connect_state_db(resolved: Path) -> sqlite3.Connection:
+    conn = sqlite3.connect(str(resolved))
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS entries (
+            repo_path TEXT PRIMARY KEY,
+            status TEXT NOT NULL,
+            sha256 TEXT,
+            size INTEGER,
+            error TEXT
+        )
+        """
+    )
+    return conn
+
+
+def _load_sqlite_state(
+    resolved: Path, *, normalized_repo: str, branch: str, base: dict[str, Any]
+) -> dict[str, Any]:
+    if not resolved.exists():
+        return base
+    try:
+        conn = _connect_state_db(resolved)
+        try:
+            meta_rows = dict(conn.execute("SELECT key, value FROM meta").fetchall())
+            if not meta_rows:
+                return base
+            if meta_rows.get("schemaVersion") != str(STATE_SCHEMA):
+                die(f"Unsupported or malformed upload state file: {resolved}", error=ManifestAuthError)
+            if meta_rows.get("repoId") != normalized_repo or meta_rows.get("branch") != branch:
+                die(
+                    f"Upload state file {resolved} targets {meta_rows.get('repoId')}@{meta_rows.get('branch')}, "
+                    f"not {normalized_repo}@{branch}.",
+                    error=ManifestAuthError,
+                )
+            completed: dict[str, dict[str, Any]] = {}
+            failed: dict[str, str] = {}
+            for repo_path, status, digest, size, err in conn.execute(
+                "SELECT repo_path, status, sha256, size, error FROM entries"
+            ).fetchall():
+                if status == "completed":
+                    completed[str(repo_path)] = {"sha256": str(digest or ""), "size": int(size or 0)}
+                elif status == "failed":
+                    failed[str(repo_path)] = str(err or "")
+            return {
+                "schemaVersion": STATE_SCHEMA,
+                "repoId": normalized_repo,
+                "branch": branch,
+                "updatedAt": meta_rows.get("updatedAt") or base["updatedAt"],
+                "completed": completed,
+                "failed": failed,
+            }
+        finally:
+            conn.close()
+    except sqlite3.Error as exc:
+        die(f"Unable to read SQLite upload state {resolved}: {exc}", error=ManifestAuthError)
+
+
 def load_upload_state(
     state_path: Path, *, repo_id: str, branch: str
 ) -> dict[str, Any]:
-    """Load an existing upload resume state file, or initialize an empty one."""
+    """Load an existing upload resume state file (JSON or SQLite WAL), or initialize an empty one."""
 
     if state_path.is_symlink():
         die(f"Refusing to read upload state from symbolic link: {state_path}", error=ManifestAuthError)
@@ -284,6 +362,8 @@ def load_upload_state(
         "failed": {},
     }
     resolved = state_path.resolve()
+    if _is_sqlite_state_path(resolved):
+        return _load_sqlite_state(resolved, normalized_repo=normalized_repo, branch=branch, base=base)
     if not resolved.exists():
         return base
     try:
@@ -307,16 +387,108 @@ def load_upload_state(
 
 
 def save_upload_state(state_path: Path, state: dict[str, Any]) -> Path:
-    """Atomically persist upload resume state JSON to ``state_path``."""
+    """Atomically persist upload resume state (JSON or SQLite WAL) to ``state_path``."""
 
     if state_path.is_symlink():
         die(f"Refusing to write upload state through symbolic link: {state_path}", error=ManifestAuthError)
     resolved = state_path.resolve()
     if not resolved.parent.is_dir():
         die(f"State file parent directory not found: {resolved.parent}", error=UsageError)
-    state["updatedAt"] = dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z")
+    now_iso = dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z")
+    state["updatedAt"] = now_iso
+    if _is_sqlite_state_path(resolved):
+        try:
+            conn = _connect_state_db(resolved)
+            try:
+                with conn:
+                    conn.executemany(
+                        "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
+                        [
+                            ("schemaVersion", str(STATE_SCHEMA)),
+                            ("repoId", str(state.get("repoId") or "")),
+                            ("branch", str(state.get("branch") or "")),
+                            ("updatedAt", now_iso),
+                        ],
+                    )
+                    conn.execute("DELETE FROM entries")
+                    rows: list[tuple[str, str, str | None, int | None, str | None]] = []
+                    for rp, info in (state.get("completed") or {}).items():
+                        if isinstance(info, dict):
+                            rows.append(
+                                (str(rp), "completed", str(info.get("sha256") or ""), int(info.get("size") or 0), None)
+                            )
+                    for rp, err in (state.get("failed") or {}).items():
+                        rows.append((str(rp), "failed", None, None, str(err)))
+                    if rows:
+                        conn.executemany(
+                            "INSERT OR REPLACE INTO entries(repo_path, status, sha256, size, error) VALUES (?, ?, ?, ?, ?)",
+                            rows,
+                        )
+            finally:
+                conn.close()
+        except sqlite3.Error as exc:
+            die(f"Unable to write SQLite upload state {resolved}: {exc}", error=ManifestAuthError)
+        return resolved
     raw = (json.dumps(state, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     paths.atomic_write_bytes(resolved, raw)
+    return resolved
+
+
+def record_upload_state_entry(
+    state_path: Path,
+    state: dict[str, Any],
+    repo_path: str,
+    *,
+    sha256: str | None = None,
+    size: int | None = None,
+    error: str | None = None,
+) -> Path:
+    """Update one file entry in ``state`` and persist (O(1) single-row write for SQLite WAL)."""
+
+    if error is not None:
+        state["completed"].pop(repo_path, None)
+        state["failed"][repo_path] = error
+    else:
+        state["completed"][repo_path] = {"sha256": sha256 or "", "size": int(size or 0)}
+        state["failed"].pop(repo_path, None)
+
+    if not _is_sqlite_state_path(state_path):
+        return save_upload_state(state_path, state)
+
+    if state_path.is_symlink():
+        die(f"Refusing to write upload state through symbolic link: {state_path}", error=ManifestAuthError)
+    resolved = state_path.resolve()
+    if not resolved.parent.is_dir():
+        die(f"State file parent directory not found: {resolved.parent}", error=UsageError)
+    now_iso = dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z")
+    state["updatedAt"] = now_iso
+    try:
+        conn = _connect_state_db(resolved)
+        try:
+            with conn:
+                conn.executemany(
+                    "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
+                    [
+                        ("schemaVersion", str(STATE_SCHEMA)),
+                        ("repoId", str(state.get("repoId") or "")),
+                        ("branch", str(state.get("branch") or "")),
+                        ("updatedAt", now_iso),
+                    ],
+                )
+                if error is not None:
+                    conn.execute(
+                        "INSERT OR REPLACE INTO entries(repo_path, status, sha256, size, error) VALUES (?, 'failed', NULL, NULL, ?)",
+                        (repo_path, error),
+                    )
+                else:
+                    conn.execute(
+                        "INSERT OR REPLACE INTO entries(repo_path, status, sha256, size, error) VALUES (?, 'completed', ?, ?, NULL)",
+                        (repo_path, sha256 or "", int(size or 0)),
+                    )
+        finally:
+            conn.close()
+    except sqlite3.Error as exc:
+        die(f"Unable to update SQLite upload state {resolved}: {exc}", error=ManifestAuthError)
     return resolved
 
 

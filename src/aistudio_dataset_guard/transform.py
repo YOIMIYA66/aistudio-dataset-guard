@@ -13,12 +13,19 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from . import paths, snapshot
+from . import config, paths, snapshot
 from .exceptions import UsageError, die
 
 SUPPORTED_TARGETS = frozenset({"jsonl", "csv", "tsv", "openai", "sharegpt"})
 
 
+config.ensure_csv_field_size_limit()
+
+
+def _csv_row_bytes(row: list[str], delimiter: str) -> bytes:
+    buffer = io.StringIO(newline="")
+    csv.writer(buffer, delimiter=delimiter, lineterminator="\n").writerow(row)
+    return buffer.getvalue().encode("utf-8")
 
 
 def _read_records(input_path: Path) -> list[dict[str, Any]]:
@@ -214,15 +221,21 @@ def sample_dataset_file(
     resolved_out.parent.mkdir(parents=True, exist_ok=True)
 
     is_tabular = suffix in {".csv", ".tsv"}
-    raw_lines = resolved_in.read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n").splitlines()
     header: bytes | None = None
     data_lines: list[bytes] = []
-    for idx, line in enumerate(raw_lines):
-        if idx == 0 and is_tabular:
-            header = line
-            continue
-        if line.strip():
-            data_lines.append(line)
+    if is_tabular:
+        delimiter = "\t" if suffix == ".tsv" else ","
+        try:
+            with resolved_in.open("r", encoding="utf-8-sig", newline="") as handle:
+                rows = list(csv.reader(handle, delimiter=delimiter))
+        except (UnicodeDecodeError, csv.Error) as exc:
+            die(f"Malformed tabular file {resolved_in.name}: {exc}", error=UsageError)
+        if rows:
+            header = _csv_row_bytes(rows[0], delimiter)
+            data_lines = [_csv_row_bytes(row, delimiter) for row in rows[1:] if row]
+    else:
+        raw_lines = resolved_in.read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n").splitlines()
+        data_lines = [line for line in raw_lines if line.strip()]
 
     rng = random.Random(seed)
     indices = list(range(len(data_lines)))
@@ -246,7 +259,11 @@ def sample_dataset_file(
             die(f"Refusing to overwrite existing val file: {resolved_val}. Pass --force.", error=UsageError)
         resolved_val.parent.mkdir(parents=True, exist_ok=True)
         val_payload = (([header] if header is not None else []) + val_lines)
-        paths.atomic_write_bytes(resolved_val, b"\n".join(val_payload) + (b"\n" if val_payload else b""))
+        if is_tabular:
+            val_bytes = b"".join(val_payload)
+        else:
+            val_bytes = b"\n".join(val_payload) + (b"\n" if val_payload else b"")
+        paths.atomic_write_bytes(resolved_val, val_bytes)
         val_written = len(val_lines)
         val_path_str = str(resolved_val)
         selected_lines = train_lines
@@ -257,7 +274,11 @@ def sample_dataset_file(
         selected_lines = [data_lines[i] for i in chosen]
 
     out_payload = (([header] if header is not None else []) + selected_lines)
-    paths.atomic_write_bytes(resolved_out, b"\n".join(out_payload) + (b"\n" if out_payload else b""))
+    if is_tabular:
+        out_bytes = b"".join(out_payload)
+    else:
+        out_bytes = b"\n".join(out_payload) + (b"\n" if out_payload else b"")
+    paths.atomic_write_bytes(resolved_out, out_bytes)
     return {
         "input": str(resolved_in),
         "output": str(resolved_out),

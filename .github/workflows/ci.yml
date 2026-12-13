@@ -33,6 +33,9 @@ jobs:
       - name: Lint with ruff
         run: ruff check src tests
 
+      - name: Type check with mypy
+        run: python -m mypy
+
       - name: Run offline test suite
         run: python -m pytest
 

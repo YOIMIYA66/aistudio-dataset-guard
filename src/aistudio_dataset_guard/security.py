@@ -121,6 +121,21 @@ def _is_empty_or_binary(file_path: Path) -> bool:
     return (not head) or (b"\x00" in head)
 
 
+def redact_text(text: str, *, rules: tuple[ScanRule, ...] = DEFAULT_RULES) -> str:
+    for rule in rules:
+        if rule.rule_id == "secret_private_key":
+            text = _PEM_BLOCK_RE.sub(rule.placeholder, text)
+
+        def _repl(match: re.Match[str], current: ScanRule = rule) -> str:
+            value = match.group(0)
+            if current.validator is not None and not current.validator(value):
+                return value
+            return current.placeholder
+
+        text = rule.pattern.sub(_repl, text)
+    return text
+
+
 def scan_dataset_files(
     files: list[tuple[Path, str]],
     *,
@@ -141,7 +156,7 @@ def scan_dataset_files(
             continue
 
         file_hits = 0
-        with local_path.open("r", encoding="utf-8", errors="replace") as handle:
+        with local_path.open("r", encoding="utf-8", errors="replace", newline="") as handle:
             for line_no, raw_line in enumerate(handle, start=1):
                 line = raw_line.rstrip("\r\n")
                 for rule in rules:
@@ -169,24 +184,12 @@ def scan_dataset_files(
                     f"Refusing to redact dataset file through symbolic link: {local_path}",
                     error=UsageError,
                 )
-            updated_text = local_path.read_bytes().decode("utf-8", errors="replace")
-            for rule in rules:
-                if rule.rule_id == "secret_private_key":
-                    # Wipe full multi-line PEM private key blocks first, then any standalone header
-                    updated_text = _PEM_BLOCK_RE.sub(rule.placeholder, updated_text)
-
-                def _repl(m: re.Match[str], r: ScanRule = rule) -> str:
-                    val = m.group(0)
-                    if r.validator is not None and not r.validator(val):
-                        return val
-                    return r.placeholder
-
-                updated_text = rule.pattern.sub(_repl, updated_text)
             if apply:
-                paths.atomic_write_bytes(
-                    local_path,
-                    updated_text.replace("\r\n", "\n").replace("\r", "\n").encode("utf-8"),
-                )
+                try:
+                    updated_text = local_path.read_bytes().decode("utf-8")
+                except UnicodeDecodeError as exc:
+                    die(f"Input file {repo_path} is not valid UTF-8: {exc}", error=UsageError)
+                paths.atomic_write_bytes(local_path, redact_text(updated_text, rules=rules).encode("utf-8"))
             redacted_files.append(
                 {"path": repo_path, "redactions": file_hits, "applied": apply}
             )

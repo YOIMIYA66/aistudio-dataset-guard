@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import os
 import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
 from . import client, config, formatting, ignore, lfs, paths, receipt, reporters, snapshot
-from .exceptions import RemoteError, UsageError, VerificationError, die
+from .exceptions import GuardError, RemoteError, UsageError, VerificationError, die
 
 
 def _snapshot_entries_from_source(
@@ -226,6 +227,15 @@ def pull_dataset(
             "dryRun": True,
         }
 
+    class _StagedPullError(Exception):
+        def __init__(self, message: str, error_cls: type[GuardError]) -> None:
+            super().__init__(message)
+            self.message = message
+            self.error_cls = error_cls
+
+    staged_tmps: list[Path] = []
+    staged_lock = threading.Lock()
+
     def _fetch_one(entry: dict[str, str]) -> dict[str, Any]:
         repo_path = entry["path"]
         expected_sha = entry["sha"]
@@ -235,11 +245,11 @@ def pull_dataset(
             else client.get_contents(normalized_repo, repo_path, token, branch=branch)
         )
         if not isinstance(info, dict):
-            die(f"Remote file vanished during pull: {repo_path}", error=RemoteError)
+            raise _StagedPullError(f"Remote file vanished during pull: {repo_path}", RemoteError)
         if info.get("is_lfs") is True:
-            die(
+            raise _StagedPullError(
                 f"Refusing to pull Git LFS pointer instead of real data: {repo_path}",
-                error=VerificationError,
+                VerificationError,
             )
         raw_content = (info.get("content") or "").strip()
         if raw_content:
@@ -249,16 +259,16 @@ def pull_dataset(
         else:
             data = b""
 
-        if lfs.is_lfs_pointer(data.decode("utf-8", errors="ignore")):
-            die(
+        if lfs.is_lfs_pointer(data[:1024].decode("utf-8", errors="ignore")):
+            raise _StagedPullError(
                 f"Refusing to save Git LFS pointer content for {repo_path}",
-                error=VerificationError,
+                VerificationError,
             )
         actual_sha = client.git_blob_sha(data)
         if expected_sha and actual_sha != expected_sha:
-            die(
+            raise _StagedPullError(
                 f"Downloaded blob SHA mismatch for {repo_path}: expected={expected_sha} actual={actual_sha}",
-                error=VerificationError,
+                VerificationError,
             )
 
         target = _safe_dest_path(dest_root, repo_path)
@@ -274,43 +284,64 @@ def pull_dataset(
             ) as handle:
                 tmp_path = Path(handle.name)
                 handle.write(data)
-            os.replace(tmp_path, target)
-            tmp_path = None
-        finally:
+            with staged_lock:
+                staged_tmps.append(tmp_path)
+        except BaseException:
             if tmp_path is not None:
                 tmp_path.unlink(missing_ok=True)
-        return {"path": repo_path, "bytes": len(data), "sha": actual_sha}
+            raise
+        return {
+            "path": repo_path,
+            "bytes": len(data),
+            "sha": actual_sha,
+            "_tmp": tmp_path,
+            "_target": target,
+        }
 
     started_at = time.monotonic()
     max_workers = max(1, workers)
-    if max_workers > 1 and len(to_fetch) > 1:
-        with ThreadPoolExecutor(max_workers=min(max_workers, len(to_fetch))) as pool:
-            futures = [pool.submit(_fetch_one, entry) for entry in to_fetch]
-            try:
-                for idx, future in enumerate(as_completed(futures), start=1):
-                    item = future.result()
-                    eta = _format_eta(started_at, idx, len(to_fetch))
-                    reporters.progress(
-                        idx,
-                        len(to_fetch),
-                        f"Pulled {item['path']} ({formatting.human_bytes(item['bytes'])}){eta}",
-                    )
-                    downloaded.append(item)
-            except BaseException:
-                for fut in futures:
-                    fut.cancel()
-                raise
-        downloaded.sort(key=lambda item: str(item["path"]))
-    else:
-        for idx, entry in enumerate(to_fetch, start=1):
-            item = _fetch_one(entry)
-            eta = _format_eta(started_at, idx, len(to_fetch))
-            reporters.progress(
-                idx,
-                len(to_fetch),
-                f"Pulled {item['path']} ({formatting.human_bytes(item['bytes'])}){eta}",
-            )
+    staged_items: list[dict[str, Any]] = []
+    try:
+        if max_workers > 1 and len(to_fetch) > 1:
+            with ThreadPoolExecutor(max_workers=min(max_workers, len(to_fetch))) as pool:
+                futures = [pool.submit(_fetch_one, entry) for entry in to_fetch]
+                try:
+                    for idx, future in enumerate(as_completed(futures), start=1):
+                        item = future.result()
+                        eta = _format_eta(started_at, idx, len(to_fetch))
+                        reporters.progress(
+                            idx,
+                            len(to_fetch),
+                            f"Pulled {item['path']} ({formatting.human_bytes(item['bytes'])}){eta}",
+                        )
+                        staged_items.append(item)
+                except BaseException:
+                    for fut in futures:
+                        fut.cancel()
+                    raise
+            staged_items.sort(key=lambda item: str(item["path"]))
+        else:
+            for idx, entry in enumerate(to_fetch, start=1):
+                item = _fetch_one(entry)
+                eta = _format_eta(started_at, idx, len(to_fetch))
+                reporters.progress(
+                    idx,
+                    len(to_fetch),
+                    f"Pulled {item['path']} ({formatting.human_bytes(item['bytes'])}){eta}",
+                )
+                staged_items.append(item)
+
+        for item in staged_items:
+            tmp_file: Path = item.pop("_tmp")
+            target_file: Path = item.pop("_target")
+            os.replace(tmp_file, target_file)
             downloaded.append(item)
+    except _StagedPullError as exc:
+        die(exc.message, error=exc.error_cls)
+    finally:
+        with staged_lock:
+            for leftover in staged_tmps:
+                leftover.unlink(missing_ok=True)
 
     total_bytes = sum(int(item["bytes"]) for item in downloaded)
     return {

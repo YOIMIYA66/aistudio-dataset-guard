@@ -191,7 +191,15 @@ def test_cli_upload_resume_after_mid_batch_failure(
     state_file = tmp_path / "state.json"
 
     monkeypatch.setenv("AISTUDIO_ACCESS_TOKEN", "tok-resume")
-    monkeypatch.setattr(client, "get_contents", lambda *a, **kw: None)
+    remote_store: dict[str, bytes] = {}
+
+    def fake_get_contents(repo_id: str, repo_path: str, token: str, **kw: object) -> object:
+        raw = remote_store.get(repo_path)
+        if raw is None:
+            return None
+        return {"sha": client.git_blob_sha(raw), "size": len(raw), "is_lfs": False, "content": ""}
+
+    monkeypatch.setattr(client, "get_contents", fake_get_contents)
 
     uploaded_calls: list[str] = []
     fail_once = {"b.jsonl": True}
@@ -202,6 +210,7 @@ def test_cli_upload_resume_after_mid_batch_failure(
         if fail_once.get(repo_path):
             fail_once[repo_path] = False
             raise RemoteError("simulated network drop")
+        remote_store[repo_path] = data
         uploaded_calls.append(repo_path)
 
     monkeypatch.setattr(client, "write_file", fake_write)
@@ -239,12 +248,21 @@ def test_sdk_upload_resume_and_modified_file_reupload(
     b.write_bytes(b'{"b": 2}\n')
     state_file = tmp_path / "sdk_state.json"
 
-    monkeypatch.setattr(client, "get_contents", lambda *a, **kw: None)
+    remote_store: dict[str, bytes] = {}
+
+    def fake_get_contents(repo_id: str, repo_path: str, token: str, **kw: object) -> object:
+        raw = remote_store.get(repo_path)
+        if raw is None:
+            return None
+        return {"sha": client.git_blob_sha(raw), "size": len(raw), "is_lfs": False, "content": ""}
+
+    monkeypatch.setattr(client, "get_contents", fake_get_contents)
     calls: list[str] = []
 
     def fake_write(
         repo_id: str, repo_path: str, data: bytes, token: str, msg: str, **kw: object
     ) -> None:
+        remote_store[repo_path] = data
         calls.append(repo_path)
 
     monkeypatch.setattr(client, "write_file", fake_write)
@@ -253,10 +271,12 @@ def test_sdk_upload_resume_and_modified_file_reupload(
     first = guard.upload(ds, verify_after=False, state_file=state_file)
     assert first == ["a.jsonl", "b.jsonl"]
 
-    # Modify b.jsonl; --resume should skip a.jsonl and only re-upload b.jsonl
+    # Modify b.jsonl; --resume should skip a.jsonl (verified on remote) and re-upload b.jsonl
     b.write_bytes(b'{"b": 999}\n')
     calls.clear()
-    second = guard.upload(ds, verify_after=False, state_file=state_file, resume=True)
+    second = guard.upload(
+        ds, overwrite_existing=True, verify_after=False, state_file=state_file, resume=True
+    )
     assert second == ["b.jsonl"]
     assert calls == ["b.jsonl"]
 
@@ -456,7 +476,12 @@ def test_cli_verify_clean_ls_init_card_and_completion(
         lambda repo, path, token, **kw: (
             None
             if path == ".gitattributes"
-            else {"size": len(f.read_bytes()), "is_lfs": False, "content": ""}
+            else {
+                "sha": client.git_blob_sha(f.read_bytes()),
+                "size": len(f.read_bytes()),
+                "is_lfs": False,
+                "content": "",
+            }
         ),
     )
     cli.main(["verify", str(ds), "--repo-id", "Owner/ds"])
@@ -634,7 +659,12 @@ def test_cli_sync_apply_and_receipt_and_legacy_validation(
         lambda repo, path, token, **kw: (
             None
             if path == ".gitattributes"
-            else {"size": len(f.read_bytes()), "is_lfs": False, "content": ""}
+            else {
+                "sha": client.git_blob_sha(f.read_bytes()),
+                "size": len(f.read_bytes()),
+                "is_lfs": False,
+                "content": "",
+            }
         ),
     )
 

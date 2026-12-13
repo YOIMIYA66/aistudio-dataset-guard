@@ -63,7 +63,13 @@ def preflight_upload_targets(
 
 
 def verify_file(
-    repo_id: str, local_path: Path, repo_path: str, token: str, expected_size: int | None = None
+    repo_id: str,
+    local_path: Path,
+    repo_path: str,
+    token: str,
+    expected_size: int | None = None,
+    *,
+    expected_sha: str | None = None,
 ) -> bool:
     info = client.get_contents(repo_id, repo_path, token)
     if not isinstance(info, dict):
@@ -73,9 +79,12 @@ def verify_file(
     local_size = local_path.stat().st_size if expected_size is None else expected_size
     pointer = lfs.is_lfs_pointer(client.decode_inline_content(info))
     is_lfs = info.get("is_lfs")
-    ok = remote_size == local_size and is_lfs is False and not pointer
+    remote_sha = info.get("sha")
+    sha_ok = expected_sha is None or (isinstance(remote_sha, str) and remote_sha == expected_sha)
+    ok = remote_size == local_size and is_lfs is False and not pointer and sha_ok
     status = "OK" if ok else "BAD"
+    sha_detail = f"\tsha_match={sha_ok}" if expected_sha is not None else ""
     reporters.line(
-        f"{status}\t{repo_path}\tlocal={local_size}\tremote={remote_size}\tis_lfs={is_lfs}\tpointer={pointer}"
+        f"{status}\t{repo_path}\tlocal={local_size}\tremote={remote_size}\tis_lfs={is_lfs}\tpointer={pointer}{sha_detail}"
     )
     return ok

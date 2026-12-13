@@ -22,6 +22,16 @@ def is_lfs_pointer(text: str) -> bool:
     return cleaned.startswith("version https://git-lfs.github.com/spec/v1") and "\noid sha256:" in cleaned
 
 
+def assert_not_local_lfs_pointer(repo_path: str, data: bytes) -> None:
+    """Reject local Git LFS pointer payloads before any remote write is issued."""
+
+    if is_lfs_pointer(data[:1024].decode("utf-8", errors="ignore")):
+        die(
+            f"Refusing to upload local Git LFS pointer file instead of real data: {repo_path}",
+            error=PreflightError,
+        )
+
+
 def line_matches_lfs_extensions(line_body: str, extensions: set[str]) -> bool:
     """Return True if a .gitattributes line assigns ``filter=lfs`` to any extension in ``extensions``."""
 
@@ -226,6 +236,31 @@ def _restore_gitattributes(
     except Exception:  # noqa: BLE001 - rollback must never mask the primary failure
         reporters.note(
             "Rollback failed: restore .gitattributes manually from the previewed manifest."
+        )
+
+
+def assert_no_blocking_lfs_rules(
+    repo_id: str,
+    token: str,
+    extensions: set[str],
+    *,
+    branch: str = config.DEFAULT_BRANCH,
+) -> None:
+    """Fail preflight before remote writes if .gitattributes keeps LFS rules for ``extensions``."""
+
+    if not extensions:
+        return
+    info = _get_gitattributes(repo_id, token, branch)
+    text = client.decode_inline_content(info if isinstance(info, dict) else None)
+    blocking = [
+        line.strip() for line in text.splitlines() if line_matches_lfs_extensions(line, extensions)
+    ]
+    if blocking:
+        die(
+            "Remote .gitattributes keeps LFS rules matching sync targets ("
+            + "; ".join(blocking)
+            + "). Remove them with `aistudio-guard upload --remove-lfs-rules` before syncing.",
+            error=PreflightError,
         )
 
 

@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import csv
 import hashlib
+import io
+from collections.abc import Iterator
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import paths, snapshot
+from . import config, paths, snapshot
 from .exceptions import UsageError, die
 
 TEXT_FIX_EXTENSIONS = frozenset(
@@ -17,6 +21,13 @@ UTF8_BOM = b"\xef\xbb\xbf"
 DEFAULT_SPLIT_MAX_BYTES = 45 * 1024 * 1024  # 45 MiB (safely under 50 MiB warning threshold)
 
 
+config.ensure_csv_field_size_limit()
+
+
+def _csv_row_bytes(row: list[str], delimiter: str) -> bytes:
+    buffer = io.StringIO(newline="")
+    csv.writer(buffer, delimiter=delimiter, lineterminator="\n").writerow(row)
+    return buffer.getvalue().encode("utf-8")
 
 
 @dataclass
@@ -189,16 +200,7 @@ def split_dataset_file(
     if not dry_run:
         target_dir.mkdir(parents=True, exist_ok=True)
 
-    with resolved_in.open("rb") as src:
-        header_bytes = b""
-        if is_tabular:
-            header_bytes = src.readline()
-            if not header_bytes:
-                die(f"Input file is empty: {resolved_in}", error=UsageError)
-            header_bytes = header_bytes.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
-            if not header_bytes.endswith(b"\n"):
-                header_bytes += b"\n"
-
+    with ExitStack() as stack:
         shard_index = 0
         shard_records = 0
         shard_bytes = 0
@@ -237,12 +239,32 @@ def split_dataset_file(
                 shard_bytes = 0
 
         try:
-            for raw_line in src:
+            header_bytes = b""
+            records: Iterator[bytes]
+            if is_tabular:
+                delimiter = "\t" if suffix == ".tsv" else ","
+                src_text = stack.enter_context(
+                    resolved_in.open("r", encoding="utf-8-sig", newline="")
+                )
+                reader = csv.reader(src_text, delimiter=delimiter)
+                header_row = next(reader, None)
+                if header_row is None:
+                    die(f"Input file is empty: {resolved_in}", error=UsageError)
+                header_bytes = _csv_row_bytes(header_row, delimiter)
+                records = (_csv_row_bytes(row, delimiter) for row in reader if row)
+            else:
+                src_binary = stack.enter_context(resolved_in.open("rb"))
+                records = iter(src_binary)
+
+            for raw_line in records:
                 if not raw_line.strip():
                     continue
-                line = raw_line.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
-                if not line.endswith(b"\n"):
-                    line += b"\n"
+                if is_tabular:
+                    line = raw_line
+                else:
+                    line = raw_line.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+                    if not line.endswith(b"\n"):
+                        line += b"\n"
 
                 need_new = current_path is None
                 if not need_new and max_lines is not None and shard_records >= max_lines:
@@ -264,6 +286,12 @@ def split_dataset_file(
                 shard_bytes += len(line)
                 shard_records += 1
                 total_records += 1
+        except (UnicodeDecodeError, csv.Error) as exc:
+            _close_shard()
+            if not dry_run:
+                for created in shards:
+                    Path(created["path"]).unlink(missing_ok=True)
+            die(f"Malformed tabular file {resolved_in.name}: {exc}", error=UsageError)
         finally:
             _close_shard()
 

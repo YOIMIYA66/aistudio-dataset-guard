@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 from . import paths
 from .exceptions import PreflightError, SnapshotDriftError, UsageError, die
 
-DEFAULT_LFS_EXTENSIONS = {".jsonl", ".json", ".csv"}
+DEFAULT_LFS_EXTENSIONS = {".jsonl", ".json", ".csv", ".tsv", ".txt"}
 
 _LOCK = threading.RLock()
 

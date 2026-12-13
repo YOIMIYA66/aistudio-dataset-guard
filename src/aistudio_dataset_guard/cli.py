@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import importlib.metadata
 import json
 import os
 import sys
@@ -469,17 +470,30 @@ def _run_legacy(args: argparse.Namespace) -> None:
         else None
     )
     local_sha256_map: dict[str, str] = {}
+    precomputed_digests: dict[str, tuple[int, str, str]] = {}
     preflight_candidates: list[tuple[Path, str]] = []
     resumed_skipped: set[str] = set()
     if upload_state is not None:
+        resume_candidates: list[tuple[Path, str, str]] = []
         for lp, rp in files:
-            digest = receipt.sha256_file(lp)
+            size, digest, blob_sha = receipt.dual_hash_file(lp)
             local_sha256_map[rp] = digest
+            precomputed_digests[rp] = (size, digest, blob_sha)
             if resume and receipt.is_completed_in_state(upload_state, rp, digest):
-                resumed_skipped.add(rp)
-                reporters.line(f"SKIPPED_RESUMED\t{rp}")
+                resume_candidates.append((lp, rp, blob_sha))
             else:
                 preflight_candidates.append((lp, rp))
+        if resume_candidates:
+            verified_skips = inspector.resolve_resumed_skips(
+                args.repo_id, token, resume_candidates, branch=branch, workers=workers
+            )
+            for lp, rp, _blob_sha in resume_candidates:
+                if rp in verified_skips:
+                    resumed_skipped.add(rp)
+                    reporters.line(f"SKIPPED_RESUMED\t{rp}")
+                else:
+                    upload_state["completed"].pop(rp, None)
+                    preflight_candidates.append((lp, rp))
     else:
         preflight_candidates = list(files)
 
@@ -519,18 +533,30 @@ def _run_legacy(args: argparse.Namespace) -> None:
     extensions = local_sources.upload_extensions(active_files, args.extensions)
 
     upload_sizes: dict[str, int] = {}
+    upload_shas: dict[str, str] = {}
     upload_offsets: dict[str, int] = {}
     with tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024) as snapshot_buf:
-        if not args.dry_run:
+        if args.dry_run:
+            for local_path, repo_path in active_files:
+                lfs.assert_not_local_lfs_pointer(
+                    repo_path, local_sources.read_bound_prefix(local_path, 1024)
+                )
+        else:
             for local_path, repo_path in active_files:
                 upload_offsets[repo_path] = snapshot_buf.tell()
                 data = local_path.read_bytes()
+                lfs.assert_not_local_lfs_pointer(repo_path, data)
                 if len(data) > config.LARGE_FILE_WARN_BYTES:
                     reporters.note(
                         f"WARNING: {repo_path} is {len(data)} bytes and may approach contents API limits."
                     )
                 snapshot_buf.write(data)
+                data_sha256 = receipt.sha256_bytes(data)
+                data_blob_sha = client.git_blob_sha(data)
                 upload_sizes[repo_path] = len(data)
+                upload_shas[repo_path] = data_blob_sha
+                local_sha256_map[repo_path] = data_sha256
+                precomputed_digests[repo_path] = (len(data), data_sha256, data_blob_sha)
                 del data
             snapshot_buf.seek(0)
 
@@ -600,18 +626,20 @@ def _run_legacy(args: argparse.Namespace) -> None:
                 except Exception as exc:
                     with state_lock:
                         if upload_state is not None and resolved_state_path is not None:
-                            upload_state["failed"][repo_path] = str(exc)
-                            saved = receipt.save_upload_state(resolved_state_path, upload_state)
+                            saved = receipt.record_upload_state_entry(
+                                resolved_state_path, upload_state, repo_path, error=str(exc)
+                            )
                             reporters.line(f"STATE_SAVED\t{saved}")
                     raise
                 with state_lock:
                     if upload_state is not None and resolved_state_path is not None:
-                        upload_state["completed"][repo_path] = {
-                            "sha256": local_sha256_map.get(repo_path) or receipt.sha256_bytes(data),
-                            "size": len(data),
-                        }
-                        upload_state["failed"].pop(repo_path, None)
-                        receipt.save_upload_state(resolved_state_path, upload_state)
+                        receipt.record_upload_state_entry(
+                            resolved_state_path,
+                            upload_state,
+                            repo_path,
+                            sha256=local_sha256_map.get(repo_path) or receipt.sha256_bytes(data),
+                            size=len(data),
+                        )
                     bytes_uploaded += len(data)
                     completed_count += 1
                     elapsed = time.monotonic() - upload_started
@@ -649,31 +677,44 @@ def _run_legacy(args: argparse.Namespace) -> None:
                     )
                 except Exception as exc:
                     if upload_state is not None and resolved_state_path is not None:
-                        upload_state["failed"][repo_path] = str(exc)
-                        saved = receipt.save_upload_state(resolved_state_path, upload_state)
+                        saved = receipt.record_upload_state_entry(
+                            resolved_state_path, upload_state, repo_path, error=str(exc)
+                        )
                         reporters.line(f"STATE_SAVED\t{saved}")
                     raise
                 if upload_state is not None and resolved_state_path is not None:
-                    upload_state["completed"][repo_path] = {
-                        "sha256": local_sha256_map.get(repo_path) or receipt.sha256_bytes(data),
-                        "size": len(data),
-                    }
-                    upload_state["failed"].pop(repo_path, None)
-                    receipt.save_upload_state(resolved_state_path, upload_state)
+                    receipt.record_upload_state_entry(
+                        resolved_state_path,
+                        upload_state,
+                        repo_path,
+                        sha256=local_sha256_map.get(repo_path) or receipt.sha256_bytes(data),
+                        size=len(data),
+                    )
                 bytes_uploaded += len(data)
                 reporters.line(f"UPLOADED\t{repo_path}\t{len(data)} bytes")
                 del data
 
     failures = 0
     if args.verify:
+        failed_verify_paths: list[str] = []
         failures += inspector.verify_files(
             args.repo_id,
             active_files,
             token,
             expected_sizes=upload_sizes,
+            expected_shas=upload_shas,
             branch=branch,
             workers=workers,
+            failed_paths=failed_verify_paths,
         )
+        if failed_verify_paths and upload_state is not None and resolved_state_path is not None:
+            for bad_path in failed_verify_paths:
+                receipt.record_upload_state_entry(
+                    resolved_state_path,
+                    upload_state,
+                    bad_path,
+                    error="post-upload verification failed",
+                )
         verify_lfs_ok = (
             lfs.verify_lfs_rules(args.repo_id, token, extensions)
             if branch == config.DEFAULT_BRANCH
@@ -701,6 +742,7 @@ def _run_legacy(args: argparse.Namespace) -> None:
             tool_version=__version__,
             statuses=statuses,
             workers=workers,
+            precomputed=precomputed_digests,
         )
         resolved_receipt, receipt_digest = receipt.write_receipt(
             Path(receipt_path), payload, force=True
@@ -1127,16 +1169,27 @@ def _cmd_sync(rest: list[str]) -> None:
 
     local_map = {repo_path: local_path for local_path, repo_path in files}
     actionable = [item for item in plan.items if item.action in ("add", "update")]
+    has_remote_gitattributes = any(item.path == ".gitattributes" for item in plan.items)
+    if actionable and has_remote_gitattributes:
+        sync_pairs = [(local_map[item.path], item.path) for item in actionable]
+        sync_exts = snapshot.upload_extensions(sync_pairs, proj.extensions)
+        lfs.assert_no_blocking_lfs_rules(repo_id, token, sync_exts, branch=branch)
     uploaded_pairs: list[tuple[Path, str]] = []
     upload_sizes: dict[str, int] = {}
+    upload_shas: dict[str, str] = {}
+    sync_digests: dict[str, tuple[int, str, str]] = {}
     upload_offsets: dict[str, int] = {}
 
     with tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024) as snap_buf:
         for item in actionable:
             upload_offsets[item.path] = snap_buf.tell()
             raw = local_map[item.path].read_bytes()
+            lfs.assert_not_local_lfs_pointer(item.path, raw)
             snap_buf.write(raw)
+            blob_sha = client.git_blob_sha(raw)
             upload_sizes[item.path] = len(raw)
+            upload_shas[item.path] = blob_sha
+            sync_digests[item.path] = (len(raw), receipt.sha256_bytes(raw), blob_sha)
             del raw
         snap_buf.seek(0)
 
@@ -1212,6 +1265,7 @@ def _cmd_sync(rest: list[str]) -> None:
             uploaded_pairs,
             token,
             expected_sizes=upload_sizes,
+            expected_shas=upload_shas,
             branch=branch,
             workers=workers,
         )
@@ -1238,6 +1292,7 @@ def _cmd_sync(rest: list[str]) -> None:
             tool_version=__version__,
             statuses=statuses,
             workers=workers,
+            precomputed=sync_digests,
         )
         resolved_receipt, receipt_digest = receipt.write_receipt(
             Path(args.receipt), payload, force=True
@@ -1370,10 +1425,15 @@ def _cmd_lock(rest: list[str]) -> None:
         branch = args.branch or proj.branch or config.default_branch()
         workers = max(1, args.workers or proj.workers or config.DEFAULT_WORKERS)
         payload = receipt.build_receipt(
-            files, repo_id=repo_id, branch=branch, tool_version=__version__, workers=workers
+            files,
+            repo_id=repo_id,
+            branch=branch,
+            tool_version=__version__,
+            workers=workers,
+            exclude_path=Path(args.output),
         )
         resolved, digest = receipt.write_receipt(Path(args.output), payload, force=args.force)
-        reporters.line(f"LOCK_WRITTEN\t{resolved}\tfiles={len(files)}")
+        reporters.line(f"LOCK_WRITTEN\t{resolved}\tfiles={payload['fileCount']}")
         reporters.line(f"LOCK_SHA256\t{digest}")
         return
 
@@ -1505,7 +1565,11 @@ def _cmd_doctor(rest: list[str]) -> None:
 
     proj = ignore.load_project_config()
     reporters.line(f"DOCTOR\tpython\t{sys.version.split()[0]}")
-    reporters.line(f"DOCTOR\trequests\t{client.requests.__version__}")
+    try:
+        requests_version = importlib.metadata.version("requests")
+    except importlib.metadata.PackageNotFoundError:
+        requests_version = getattr(client.requests, "__version__", "unknown")
+    reporters.line(f"DOCTOR\trequests\t{requests_version}")
     reporters.line(f"DOCTOR\tconfig\t{proj.source if proj.source else 'none'}")
     token = os.environ.get(config.TOKEN_ENV, "").strip()
     if token:
@@ -1515,7 +1579,7 @@ def _cmd_doctor(rest: list[str]) -> None:
         response = client.requests.get(client.GIT_BASE_URL, timeout=10)
     except Exception as exc:  # noqa: BLE001 - doctor reports any transport failure
         die(f"Cannot reach {client.GIT_BASE_URL}: {exc}", error=RemoteError)
-    reporters.line(f"DOCTOR\tendpoint\tHTTP {response.status_code}")
+    reporters.line(f"DOCTOR\tendpoint\treachable (HTTP {response.status_code})")
     if response.status_code >= 500:
         die(
             f"Endpoint {client.GIT_BASE_URL} returned server error HTTP {response.status_code}.",
@@ -1686,7 +1750,8 @@ def _cmd_stats(rest: list[str]) -> None:
     proj = ignore.load_project_config(Path(args.path) if Path(args.path).exists() else None)
     excludes = list(proj.ignore) + list(args.exclude or [])
     files = _collect_files(args.path, None, excludes=excludes)
-    prof = profiler.profile_dataset(files)
+    workers = max(1, proj.workers or config.DEFAULT_WORKERS)
+    prof = profiler.profile_dataset(files, workers=workers)
     reporters.set_data(prof)
 
     reporters.line(
@@ -1793,7 +1858,10 @@ def _cmd_diff(rest: list[str]) -> None:
 
     proj = ignore.load_project_config()
     excludes = list(proj.ignore) + list(args.exclude or [])
-    result = lifecycle.diff_snapshots(Path(args.source_a), Path(args.source_b), excludes=excludes)
+    workers = max(1, proj.workers or config.DEFAULT_WORKERS)
+    result = lifecycle.diff_snapshots(
+        Path(args.source_a), Path(args.source_b), excludes=excludes, workers=workers
+    )
     reporters.set_data(result)
     s = result["summary"]
     reporters.line(
@@ -2009,8 +2077,8 @@ def _cmd_pipeline(rest: list[str]) -> None:
     parser.add_argument("path", help="Local dataset directory")
     parser.add_argument(
         "--steps",
-        default="fix,scan,check,stats,audit,lock,card",
-        help="Comma-separated steps (fix,scan,check,stats,audit,lock,card)",
+        default="fix,scan,check,stats,audit,card,lock",
+        help="Comma-separated steps (fix,scan,check,stats,audit,card,lock)",
     )
     parser.add_argument("--apply", action="store_true", help="Apply fixes/redactions and write lock/card files")
     parser.add_argument("--repo-id")
@@ -2037,6 +2105,7 @@ def _cmd_pipeline(rest: list[str]) -> None:
         branch=args.branch or proj.branch or config.default_branch(),
         html_output=Path(args.html) if args.html else None,
         sarif_output=Path(args.sarif) if args.sarif else None,
+        excludes=excludes,
     )
     reporters.set_data(res)
     if args.format == "table" and not reporters.json_mode():
