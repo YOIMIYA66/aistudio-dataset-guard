@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.0.0
+
+First stable production release, verified end-to-end against live Baidu AI Studio repositories and backed by strict `mypy`, `ruff`, and 226+ cross-platform offline tests.
+
+### Added
+
+- Optional zero-dependency SQLite WAL upload resume backend (`--state-file progress.sqlite3` / `.db`) with O(1) single-row commits for large datasets (default JSON backend preserved).
+- `lfs.assert_not_local_lfs_pointer()` pre-write batch guard across all four upload paths (CLI `upload`, CLI `sync --apply`, SDK `upload`, SDK `sync(apply=True)`).
+- `lfs.assert_no_blocking_lfs_rules()` `.gitattributes` LFS preflight guard before `sync --apply` (CLI & SDK).
+- `inspector.resolve_resumed_skips()` remote Git blob verification for `--resume` candidates so missing or drifted remote files are never silently skipped.
+- `python -m mypy` (`strict = true`) CI gate across Ubuntu and Windows matrices.
+
+### Changed
+
+- Strict post-upload verification (`verifier.verify_file` & `inspector.verify_files`) now enforces exact remote Git blob SHA matching in addition to size, `is_lfs=False`, and pointer checks; verification failures evict affected entries from resume state `completed` into `failed`.
+- Post-upload `--receipt` generation (`receipt.build_receipt(..., precomputed=...)`) hashes the exact sent snapshot bytes rather than re-reading from disk after upload.
+- Expanded `snapshot.DEFAULT_LFS_EXTENSIONS` to include `.tsv` and `.txt` to match Baidu AI Studio's default `.gitattributes` LFS rules.
+- Updated `sample` and `split` to preserve RFC-4180 quoted multi-line CSV/TSV fields and clean up partial shards on mid-stream errors; raised platform-safe 64 MiB `csv.field_size_limit` (`config.ensure_csv_field_size_limit()`).
+- Hardened `scan --redact --apply` to preserve original line endings and refuse lossy UTF-8 rewrites; `init-card` now marks unexecuted verification checks honestly as `pending` and redacts/truncates sample records.
+- Made `pull` stage downloads in temp files and commit atomically only after all files pass LFS and SHA checks, inspecting only the first 1 KiB for LFS pointers.
+- Reordered default `pipeline` steps to run `card` before `lock`, refreshed file inventory after `card --apply`, excluded target lockfiles from themselves, and cached `check`/`scan`/`stats` into `audit`.
+- Clarified `doctor` endpoint reachability status (`reachable (HTTP <status>)`) and polished `README.md`.
+
 ## 1.0.0rc2
 
 ### Changed

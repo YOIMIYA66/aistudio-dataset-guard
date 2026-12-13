@@ -6,7 +6,7 @@
 
 上传前预检 · 0–100 数据就绪度审计 · 密钥/PII 隐私扫描 · Git LFS 防护 · 增量同步与断点续传 · 加密锁文件
 
-[![PyPI](https://img.shields.io/pypi/v/aistudio-dataset-guard?include_prereleases&style=flat-square&color=0969da&label=PyPI)](https://pypi.org/project/aistudio-dataset-guard/)
+[![PyPI](https://img.shields.io/pypi/v/aistudio-dataset-guard?style=flat-square&color=0969da&label=PyPI)](https://pypi.org/project/aistudio-dataset-guard/)
 [![Python](https://img.shields.io/pypi/pyversions/aistudio-dataset-guard?style=flat-square&color=3776ab&label=Python)](https://pypi.org/project/aistudio-dataset-guard/)
 [![CI](https://img.shields.io/github/actions/workflow/status/YOIMIYA66/aistudio-dataset-guard/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/YOIMIYA66/aistudio-dataset-guard/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT-2ea44f?style=flat-square)](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/LICENSE)
@@ -53,10 +53,10 @@
 
 ```bash
 # 推荐：使用 pipx 隔离安装
-pipx install --pip-args="--pre" aistudio-dataset-guard
+pipx install aistudio-dataset-guard
 
-# 或使用 pip 安装（当前最新为 1.0.0rc2 预览版，需加 --pre；正式版发布后可直接 pip install aistudio-dataset-guard）
-pip install --pre aistudio-dataset-guard
+# 或使用 pip 安装
+pip install aistudio-dataset-guard
 ```
 
 安装后同时提供三个等价入口：`aistudio-dataset-guard`（主命令）、`aistudio-guard`（短别名）以及 `python -m aistudio_dataset_guard`。
@@ -86,8 +86,8 @@ aistudio-guard init ./processed --repo-id <owner>/<dataset-repo>
 # 一站式 0-100 就绪度评分，导出自包含 HTML 报告与 SARIF 2.1.0（可接入 GitHub Code Scanning）
 aistudio-guard audit ./processed --html readiness.html --sarif audit.sarif
 
-# 或一条声明式流水线串联 fix -> scan -> check -> stats -> audit -> lock -> card（默认 dry-run，加 --apply 落地）
-aistudio-guard pipeline ./processed --steps fix,scan,check,stats,audit,lock,card
+# 或一条声明式流水线串联 fix -> scan -> check -> stats -> audit -> card -> lock（默认 dry-run，加 --apply 落地）
+aistudio-guard pipeline ./processed --steps fix,scan,check,stats,audit,card,lock
 
 # 单独做深度体检 / 密钥与 PII 隐私扫描 / 数据集画像
 aistudio-guard check ./processed --deep --format table --fail-on-warning
@@ -115,7 +115,7 @@ aistudio-guard sample ./train.jsonl --output ./train_split.jsonl --val-ratio 0.1
 ### 3. 受保护上传、增量同步与拉取校验
 
 ```bash
-# 受保护上传闭环：自动跳过未变更文件 + 断点续传 + 上传后校验 + 加密回执
+# 受保护上传闭环：自动跳过未变更文件 + 断点续传（大批量支持 .sqlite3 WAL 状态库）+ 上传后强校验 + 加密回执
 aistudio-guard upload ./processed --skip-unchanged --state-file .upload-state.json --resume --verify --receipt upload-receipt.json
 
 # Terraform 风格同步计划：先预览 ADD / UPDATE / SKIP / REMOTE_ONLY，确认后再 --apply
@@ -157,7 +157,7 @@ aistudio-guard completion bash   # 也支持 zsh / powershell
 | 子命令 | 说明 | 写远端 |
 | --- | --- | :---: |
 | `audit <path>` | 一站式 **0–100 发布就绪度评分**（深度体检 + 隐私扫描 + 画像），导出 `--html` 与 `--sarif` | 否 |
-| `pipeline <dir>` | 声明式 fail-fast 准备流水线，串联 `fix,scan,check,stats,audit,lock,card` | 否 |
+| `pipeline <dir>` | 声明式 fail-fast 准备流水线，串联 `fix,scan,check,stats,audit,card,lock` | 否 |
 | `check <path>` | 只读预检（LFS Pointer、`.gitattributes` 风险、远端冲突；`--deep` 深度体检） | 否 |
 | `scan <path>` | O(1) 内存流式密钥与 PII 隐私扫描（PEM 私钥/常见 API Key/邮箱/手机号/身份证），支持 `--redact --apply` | 否 |
 | `stats <path>` | 零依赖 ML 数据集画像（记录数、重复率、CJK 感知 Token 估算、CSV 列空值率） | 否 |
@@ -227,7 +227,7 @@ ignore = ["*.tmp", ".DS_Store", "__pycache__/"]
 ```yaml
 repos:
   - repo: https://github.com/YOIMIYA66/aistudio-dataset-guard
-    rev: v1.0.0rc2
+    rev: v1.0.0
     hooks:
       - id: aistudio-guard-check
 ```
