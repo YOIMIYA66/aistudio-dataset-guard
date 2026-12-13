@@ -1,0 +1,250 @@
+name: AI Studio Dataset Guard
+description: >-
+  Audit a training dataset for readiness, secrets and PII on every pull request.
+  Produces SARIF for GitHub Code Scanning, an HTML readiness report, a GitHub
+  Step Summary, and an optional sticky PR comment.
+
+inputs:
+  path:
+    description: Dataset directory or file to audit.
+    required: false
+    default: '.'
+  min-score:
+    description: Minimum readiness score (0-100) required to pass.
+    required: false
+    default: '80'
+  schema:
+    description: Optional SFT schema preset (openai-chat, sharegpt, alpaca, auto).
+    required: false
+    default: ''
+  check-media:
+    description: Enable multimodal asset reference integrity checks when supported.
+    required: false
+    default: 'false'
+  parquet:
+    description: Install the optional [parquet] extra (pyarrow).
+    required: false
+    default: 'false'
+  baseline:
+    description: Optional baseline lockfile or directory for a dataset diff in the PR comment.
+    required: false
+    default: ''
+  sarif-file:
+    description: Output path for the SARIF 2.1.0 report.
+    required: false
+    default: 'aistudio-guard-audit.sarif'
+  html-file:
+    description: Output path for the self-contained HTML readiness report.
+    required: false
+    default: 'aistudio-guard-readiness.html'
+  upload-sarif:
+    description: Upload the SARIF report to GitHub Code Scanning.
+    required: false
+    default: 'true'
+  comment-pr:
+    description: Post or update a sticky PR summary comment on pull_request events.
+    required: false
+    default: 'false'
+  github-token:
+    description: GitHub token used for PR commenting.
+    required: false
+    default: ${{ github.token }}
+  package-version:
+    description: PyPI version to install (e.g. 1.4.0) or "." for the local checkout. Empty installs latest.
+    required: false
+    default: ''
+  python-version:
+    description: Python version for actions/setup-python.
+    required: false
+    default: '3.12'
+  exclude:
+    description: Newline-separated ignore globs passed as repeated --exclude flags.
+    required: false
+    default: ''
+
+outputs:
+  score:
+    description: Readiness score (0-100).
+    value: ${{ steps.audit.outputs.score }}
+  grade:
+    description: Readiness letter grade.
+    value: ${{ steps.audit.outputs.grade }}
+  ready:
+    description: "true when the dataset is ready to release, otherwise false."
+    value: ${{ steps.audit.outputs.ready }}
+  sarif-file:
+    description: Path to the generated SARIF report.
+    value: ${{ steps.audit.outputs.sarif_file }}
+  html-file:
+    description: Path to the generated HTML readiness report.
+    value: ${{ steps.audit.outputs.html_file }}
+  summary-file:
+    description: Path to the rendered Markdown summary used for the PR comment.
+    value: ${{ steps.audit.outputs.summary_file }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install AI Studio Dataset Guard
+      shell: bash
+      env:
+        GUARD_PACKAGE_VERSION: ${{ inputs.package-version }}
+        GUARD_PARQUET: ${{ inputs.parquet }}
+      run: |
+        set -euo pipefail
+        python -m pip install --upgrade pip
+        if [[ "${GUARD_PACKAGE_VERSION}" == "." ]]; then
+          target="."
+        elif [[ -n "${GUARD_PACKAGE_VERSION}" ]]; then
+          target="aistudio-dataset-guard==${GUARD_PACKAGE_VERSION}"
+        else
+          target="aistudio-dataset-guard"
+        fi
+        if [[ "${GUARD_PARQUET}" == "true" ]]; then
+          if [[ "${target}" == "." ]]; then
+            target=".[parquet]"
+          else
+            target="${target}[parquet]"
+          fi
+        fi
+        python -m pip install "${target}"
+
+    - name: Run audit and render report
+      id: audit
+      shell: bash
+      env:
+        GUARD_PATH: ${{ inputs.path }}
+        GUARD_MIN_SCORE: ${{ inputs.min-score }}
+        GUARD_SCHEMA: ${{ inputs.schema }}
+        GUARD_CHECK_MEDIA: ${{ inputs.check-media }}
+        GUARD_BASELINE: ${{ inputs.baseline }}
+        GUARD_SARIF: ${{ inputs.sarif-file }}
+        GUARD_HTML: ${{ inputs.html-file }}
+        GUARD_EXCLUDE: ${{ inputs.exclude }}
+      run: |
+        set -uo pipefail
+        work="${RUNNER_TEMP:-/tmp}"
+        audit_json="${work}/aistudio-guard-audit.json"
+        diff_json="${work}/aistudio-guard-diff.json"
+        summary_md="${work}/aistudio-guard-comment.md"
+
+        exclude_args=()
+        while IFS= read -r pattern; do
+          pattern="${pattern%$'\r'}"
+          if [[ -n "${pattern}" ]]; then
+            exclude_args+=(--exclude "${pattern}")
+          fi
+        done <<< "${GUARD_EXCLUDE}"
+
+        audit_help="$(aistudio-guard audit --help 2>&1 || true)"
+        capability_args=()
+        if [[ -n "${GUARD_SCHEMA}" ]] && grep -q -- "--schema" <<< "${audit_help}"; then
+          capability_args+=(--schema "${GUARD_SCHEMA}")
+        fi
+        if [[ "${GUARD_CHECK_MEDIA}" == "true" ]] && grep -q -- "--check-media" <<< "${audit_help}"; then
+          capability_args+=(--check-media)
+        fi
+
+        audit_status=0
+        aistudio-guard audit "${GUARD_PATH}" --json \
+          --min-score "${GUARD_MIN_SCORE}" \
+          --sarif "${GUARD_SARIF}" \
+          --html "${GUARD_HTML}" \
+          ${exclude_args[@]+"${exclude_args[@]}"} \
+          ${capability_args[@]+"${capability_args[@]}"} \
+          > "${audit_json}" 2> "${work}/aistudio-guard-audit.err" || audit_status=$?
+
+        if [[ -n "${GUARD_BASELINE}" ]]; then
+          aistudio-guard diff "${GUARD_BASELINE}" "${GUARD_PATH}" --json \
+            ${exclude_args[@]+"${exclude_args[@]}"} \
+            > "${diff_json}" 2> "${work}/aistudio-guard-diff.err" || true
+        fi
+
+        if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+          echo "### AI Studio Dataset Guard · summary" >> "${GITHUB_STEP_SUMMARY}"
+          echo "" >> "${GITHUB_STEP_SUMMARY}"
+        fi
+
+        comment_args=(--audit-json "${audit_json}" --dataset-path "${GUARD_PATH}" --output-markdown "${summary_md}")
+        if [[ -s "${diff_json}" ]]; then
+          comment_args+=(--diff-json "${diff_json}")
+        fi
+        if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+          comment_args+=(--github-output "${GITHUB_OUTPUT}")
+        fi
+        if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+          comment_args+=(--github-step-summary "${GITHUB_STEP_SUMMARY}")
+        fi
+        python -m aistudio_dataset_guard.ci_comment "${comment_args[@]}" || true
+
+        if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+          {
+            echo "audit_exit_code=${audit_status}"
+            echo "sarif_file=${GUARD_SARIF}"
+            echo "html_file=${GUARD_HTML}"
+            echo "summary_file=${summary_md}"
+          } >> "${GITHUB_OUTPUT}"
+        fi
+
+        if [[ "${audit_status}" -ne 0 ]]; then
+          echo "::warning::AI Studio Dataset Guard audit did not pass (exit ${audit_status})."
+        fi
+
+    - name: Check SARIF report
+      id: sarif
+      if: ${{ inputs.upload-sarif == 'true' }}
+      shell: bash
+      env:
+        GUARD_SARIF: ${{ steps.audit.outputs.sarif_file }}
+      run: |
+        if [[ -n "${GUARD_SARIF}" && -f "${GUARD_SARIF}" ]]; then
+          echo "exists=true" >> "${GITHUB_OUTPUT}"
+        else
+          echo "exists=false" >> "${GITHUB_OUTPUT}"
+        fi
+
+    - name: Upload SARIF to Code Scanning
+      if: ${{ inputs.upload-sarif == 'true' && steps.sarif.outputs.exists == 'true' }}
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ steps.audit.outputs.sarif_file }}
+        category: aistudio-dataset-guard
+
+    - name: Comment on pull request
+      if: ${{ inputs.comment-pr == 'true' && github.event_name == 'pull_request' }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        GUARD_COMMENT_FILE: ${{ steps.audit.outputs.summary_file }}
+        GUARD_PR_NUMBER: ${{ github.event.pull_request.number }}
+        GUARD_REPO: ${{ github.repository }}
+      run: |
+        set -euo pipefail
+        if [[ -z "${GUARD_COMMENT_FILE}" || ! -s "${GUARD_COMMENT_FILE}" ]]; then
+          echo "No rendered report available; skipping PR comment."
+          exit 0
+        fi
+        marker='<!-- aistudio-dataset-guard-report -->'
+        existing_id="$(gh api --paginate "repos/${GUARD_REPO}/issues/${GUARD_PR_NUMBER}/comments" \
+          --jq ".[] | select(.body | startswith(\"${marker}\")) | .id" | head -n 1 || true)"
+        if [[ -n "${existing_id}" ]]; then
+          gh api --method PATCH "repos/${GUARD_REPO}/issues/comments/${existing_id}" \
+            -F body=@"${GUARD_COMMENT_FILE}" > /dev/null
+        else
+          gh api --method POST "repos/${GUARD_REPO}/issues/${GUARD_PR_NUMBER}/comments" \
+            -F body=@"${GUARD_COMMENT_FILE}" > /dev/null
+        fi
+
+    - name: Fail job when the dataset is not ready
+      if: ${{ steps.audit.outputs.audit_exit_code != '' && steps.audit.outputs.audit_exit_code != '0' }}
+      shell: bash
+      env:
+        GUARD_AUDIT_EXIT_CODE: ${{ steps.audit.outputs.audit_exit_code }}
+      run: |
+        echo "AI Studio Dataset Guard audit did not pass (exit ${GUARD_AUDIT_EXIT_CODE})."
+        exit "${GUARD_AUDIT_EXIT_CODE}"
