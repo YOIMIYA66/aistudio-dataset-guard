@@ -303,6 +303,20 @@ def _connect_state_db(resolved: Path, *, check_same_thread: bool = True) -> sqli
         )
         """
     )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS digest_cache (
+            path TEXT PRIMARY KEY,
+            dev TEXT NOT NULL,
+            ino TEXT NOT NULL,
+            size INTEGER NOT NULL,
+            mtime_ns TEXT NOT NULL,
+            ctime_ns TEXT NOT NULL,
+            sha256 TEXT NOT NULL,
+            git_blob_sha TEXT NOT NULL
+        )
+        """
+    )
     return conn
 
 
@@ -317,6 +331,197 @@ def _reject_sqlite_state_in_dataset_root(
             f"SQLite upload state must be outside the uploaded dataset: {resolved}",
             error=UsageError,
         )
+
+
+_DigestCacheEntry = tuple[int, int, int, int, int, str, str]
+
+
+class LocalDigestCache:
+    def __init__(
+        self,
+        db_path: Path | None,
+        *,
+        read_only: bool = False,
+        dataset_root: Path | None = None,
+    ) -> None:
+        self.hits = 0
+        self.misses = 0
+        self.read_only = read_only
+        self._lock = threading.Lock()
+        self._memory: dict[str, _DigestCacheEntry] = {}
+        self._pending: dict[str, _DigestCacheEntry] = {}
+        self._conn: sqlite3.Connection | None = None
+        self._resolved: Path | None = None
+        self._has_table = False
+        if db_path is None or not _is_sqlite_state_path(db_path):
+            return
+        if db_path.is_symlink():
+            die(
+                f"Refusing to access digest cache through symbolic link: {db_path}",
+                error=ManifestAuthError,
+            )
+        resolved = db_path.resolve()
+        _reject_sqlite_state_in_dataset_root(resolved, dataset_root)
+        self._resolved = resolved
+        if read_only:
+            if not resolved.exists():
+                return
+            wal_sidecar = resolved.with_name(resolved.name + "-wal")
+            pending_wal = wal_sidecar.exists() and wal_sidecar.stat().st_size > 0
+            uri = resolved.as_uri() + ("?mode=ro" if pending_wal else "?mode=ro&immutable=1")
+            conn: sqlite3.Connection | None = None
+            try:
+                conn = sqlite3.connect(uri, uri=True, check_same_thread=False)
+                self._has_table = conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'digest_cache'"
+                ).fetchone() is not None
+            except sqlite3.Error as exc:
+                if conn is not None:
+                    conn.close()
+                die(f"Unable to read SQLite digest cache {resolved}: {exc}", error=ManifestAuthError)
+            self._conn = conn
+            return
+        if not resolved.parent.is_dir():
+            die(f"State file parent directory not found: {resolved.parent}", error=UsageError)
+        try:
+            self._conn = _connect_state_db(resolved, check_same_thread=False)
+            self._has_table = True
+        except sqlite3.Error as exc:
+            self.close()
+            die(f"Unable to write SQLite digest cache {resolved}: {exc}", error=ManifestAuthError)
+
+    def _lookup(self, key: str) -> _DigestCacheEntry | None:
+        with self._lock:
+            cached = self._memory.get(key)
+            if cached is not None:
+                return cached
+            if self._conn is None or not self._has_table:
+                return None
+            try:
+                row = self._conn.execute(
+                    "SELECT dev, ino, size, mtime_ns, ctime_ns, sha256, git_blob_sha "
+                    "FROM digest_cache WHERE path = ?",
+                    (key,),
+                ).fetchone()
+            except sqlite3.Error as exc:
+                die(
+                    f"Unable to read SQLite digest cache {self._resolved}: {exc}",
+                    error=ManifestAuthError,
+                )
+            if row is None:
+                return None
+            entry: _DigestCacheEntry = (
+                int(row[0]),
+                int(row[1]),
+                int(row[2]),
+                int(row[3]),
+                int(row[4]),
+                str(row[5]),
+                str(row[6]),
+            )
+            self._memory[key] = entry
+            return entry
+
+    def _record(
+        self, key: str, identity: tuple[int, int, int, int, int], sha256: str, git_blob_sha: str
+    ) -> None:
+        entry: _DigestCacheEntry = (*identity, sha256, git_blob_sha)
+        with self._lock:
+            if self.read_only or self._conn is None:
+                return
+            self._memory[key] = entry
+            self._pending[key] = entry
+
+    def get_or_compute(self, local_path: Path) -> tuple[int, str, str]:
+        if local_path.is_symlink():
+            with self._lock:
+                self.misses += 1
+            return dual_hash_file(local_path)
+        st = local_path.lstat()
+        identity = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+        cached = self._lookup(str(local_path.resolve()))
+        if cached is not None and cached[:5] == identity:
+            with self._lock:
+                self.hits += 1
+            return st.st_size, cached[5], cached[6]
+        with self._lock:
+            self.misses += 1
+        computed = dual_hash_file(local_path)
+        self._record(str(local_path.resolve()), identity, computed[1], computed[2])
+        return computed
+
+    def put(
+        self,
+        local_path: Path,
+        size: int,
+        sha256: str,
+        git_blob_sha: str,
+        *,
+        expected_identity: tuple[int, int, int, int, int] | None = None,
+    ) -> None:
+        if self.read_only or self._conn is None or local_path.is_symlink():
+            return
+        st = local_path.lstat()
+        identity = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+        if st.st_size != size or (expected_identity is not None and identity != expected_identity):
+            return
+        self._record(str(local_path.resolve()), identity, sha256, git_blob_sha)
+
+    def flush(self) -> None:
+        with self._lock:
+            if self.read_only or self._conn is None or not self._pending:
+                return
+            rows = [
+                (
+                    path,
+                    str(entry[0]),
+                    str(entry[1]),
+                    entry[2],
+                    str(entry[3]),
+                    str(entry[4]),
+                    entry[5],
+                    entry[6],
+                )
+                for path, entry in self._pending.items()
+            ]
+            try:
+                with self._conn:
+                    self._conn.executemany(
+                        "INSERT OR REPLACE INTO digest_cache"
+                        "(path, dev, ino, size, mtime_ns, ctime_ns, sha256, git_blob_sha) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                        rows,
+                    )
+            except sqlite3.Error as exc:
+                die(
+                    f"Unable to write SQLite digest cache {self._resolved}: {exc}",
+                    error=ManifestAuthError,
+                )
+            self._pending.clear()
+
+    def close(self) -> None:
+        try:
+            self.flush()
+        finally:
+            with self._lock:
+                conn = self._conn
+                self._conn = None
+            if conn is not None:
+                conn.close()
+
+
+@contextmanager
+def open_digest_cache(
+    db_path: Path | None,
+    *,
+    read_only: bool = False,
+    dataset_root: Path | None = None,
+) -> Iterator[LocalDigestCache]:
+    cache = LocalDigestCache(db_path, read_only=read_only, dataset_root=dataset_root)
+    try:
+        yield cache
+    finally:
+        cache.close()
 
 
 def _load_sqlite_state(

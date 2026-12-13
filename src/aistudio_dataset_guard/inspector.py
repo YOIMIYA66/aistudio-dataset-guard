@@ -2,16 +2,22 @@
 
 from __future__ import annotations
 
+import codecs
+import contextlib
 import csv
 import hashlib
 import io
 import json
+import os
+import re
+import stat
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from . import client, config, formatting, lfs, models, paths, receipt, security, snapshot
-from .exceptions import UsageError, die
+from .exceptions import SnapshotDriftError, UsageError, die
 
 TEXT_EXTENSIONS = frozenset({".jsonl", ".json", ".csv", ".tsv", ".txt", ".md"})
 
@@ -37,6 +43,227 @@ def _safe_sample_value(value: Any) -> Any:
     if isinstance(value, dict):
         return {_safe_sample_text(str(key)): _safe_sample_value(item) for key, item in value.items()}
     return value
+
+
+_UTF8_CHUNK_BYTES = 64 * 1024
+# str.splitlines() treated a lone CR as a record separator; keep CR-only files valid while streaming.
+_LONE_CR_RE = re.compile(rb"\r(?!\n)")
+
+
+def _invalid_utf8_finding(repo_path: str, exc: UnicodeDecodeError) -> models.HealthFinding:
+    return models.HealthFinding(
+        path=repo_path,
+        severity="error",
+        code="invalid_utf8",
+        message=f"invalid UTF-8 encoding in {repo_path}: {exc}",
+    )
+
+
+@contextlib.contextmanager
+def open_bound_file(local_path: Path, opener: Callable[[], IO[Any]]) -> Iterator[IO[Any]]:
+    """Stream a snapshot-bound source with the identity, link, and drift checks of a verified read."""
+
+    snapshot.read_bound_prefix(local_path, 0)
+    try:
+        handle = opener()
+    except OSError as exc:
+        die(f"Unable to read the bound local upload source {local_path}: {exc}", error=SnapshotDriftError)
+    with handle:
+        snapshot.read_bound_prefix(local_path, 0)
+        opened = os.fstat(handle.fileno())
+        current = local_path.lstat()
+        if (
+            not stat.S_ISREG(opened.st_mode)
+            or not stat.S_ISREG(current.st_mode)
+            or not os.path.samestat(opened, current)
+        ):
+            die(
+                f"Local upload source identity changed while opening it: {local_path}",
+                error=SnapshotDriftError,
+            )
+        yield handle
+        opened_after = os.fstat(handle.fileno())
+        current_after = local_path.lstat()
+        if (
+            opened_after.st_ctime_ns != opened.st_ctime_ns
+            or opened_after.st_mtime_ns != opened.st_mtime_ns
+            or opened_after.st_size != opened.st_size
+            or not os.path.samestat(opened_after, current_after)
+        ):
+            die(
+                f"Local upload source changed while it was being read: {local_path}",
+                error=SnapshotDriftError,
+            )
+    snapshot.read_bound_prefix(local_path, 0)
+
+
+def _inspect_jsonl(local_path: Path, repo_path: str) -> list[models.HealthFinding]:
+    has_bom = False
+    has_crlf = False
+    non_empty = 0
+    duplicates = 0
+    seen_hashes: set[bytes] = set()
+    invalid: models.HealthFinding | None = None
+    invalid_utf8: UnicodeDecodeError | None = None
+    lineno = 0
+    file_offset = 0
+    with open_bound_file(local_path, lambda: local_path.open("rb")) as handle:
+        for raw_line in handle:
+            has_crlf = has_crlf or b"\r\n" in raw_line
+            line_cursor = file_offset
+            file_offset += len(raw_line)
+            segments = _LONE_CR_RE.split(raw_line)
+            for seg_idx, segment in enumerate(segments):
+                if seg_idx > 0:
+                    line_cursor += 1
+                seg_start = line_cursor
+                line_cursor += len(segment)
+                lineno += 1
+                if lineno == 1:
+                    while segment.startswith(client.UTF8_BOM):
+                        has_bom = True
+                        seg_start += len(client.UTF8_BOM)
+                        segment = segment[len(client.UTF8_BOM) :]
+                try:
+                    stripped = segment.decode("utf-8").strip()
+                except UnicodeDecodeError as exc:
+                    invalid_utf8 = UnicodeDecodeError(
+                        exc.encoding,
+                        exc.object,
+                        seg_start + exc.start,
+                        seg_start + exc.end,
+                        exc.reason,
+                    )
+                    break
+                # The whole-file scan still saw later CRLFs and UTF-8, so keep reading after bad JSON.
+                if invalid is not None or not stripped:
+                    continue
+                non_empty += 1
+                try:
+                    json.loads(stripped)
+                except json.JSONDecodeError as exc:
+                    invalid = models.HealthFinding(
+                        path=repo_path,
+                        severity="error",
+                        code="invalid_jsonl",
+                        message=f"invalid JSONL in {repo_path} at line {lineno}: {exc.msg}",
+                    )
+                    continue
+                record_hash = hashlib.sha256(stripped.encode("utf-8")).digest()
+                if record_hash in seen_hashes:
+                    duplicates += 1
+                else:
+                    seen_hashes.add(record_hash)
+            if invalid_utf8 is not None:
+                break
+    if invalid_utf8 is not None:
+        return [_invalid_utf8_finding(repo_path, invalid_utf8)]
+
+    findings: list[models.HealthFinding] = []
+    if has_bom:
+        findings.append(
+            models.HealthFinding(
+                path=repo_path,
+                severity="warning",
+                code="utf8_bom",
+                message=f"JSONL file starts with UTF-8 BOM which may break some trainers: {repo_path}",
+            )
+        )
+    if has_crlf:
+        findings.append(
+            models.HealthFinding(
+                path=repo_path,
+                severity="warning",
+                code="crlf_line_endings",
+                message=f"JSONL file uses CRLF line endings; prefer LF for Linux training jobs: {repo_path}",
+            )
+        )
+    if invalid is not None:
+        findings.append(invalid)
+    if non_empty == 0:
+        findings.append(
+            models.HealthFinding(
+                path=repo_path,
+                severity="error",
+                code="empty_jsonl",
+                message=f"JSONL file contains no records: {repo_path}",
+            )
+        )
+    elif duplicates > 0:
+        findings.append(
+            models.HealthFinding(
+                path=repo_path,
+                severity="warning",
+                code="duplicate_jsonl_records",
+                message=f"JSONL file contains {duplicates} exact duplicate record(s): {repo_path}",
+            )
+        )
+    return findings
+
+
+def _inspect_csv(local_path: Path, repo_path: str) -> list[models.HealthFinding]:
+    config.ensure_csv_field_size_limit()
+    expected_cols: int | None = None
+    mismatch: models.HealthFinding | None = None
+    try:
+        with open_bound_file(
+            local_path, lambda: local_path.open("r", encoding="utf-8-sig", newline="")
+        ) as handle:
+            for lineno, row in enumerate(csv.reader(handle), start=1):
+                if expected_cols is None:
+                    expected_cols = len(row)
+                elif mismatch is None and row and len(row) != expected_cols:
+                    mismatch = models.HealthFinding(
+                        path=repo_path,
+                        severity="error",
+                        code="csv_column_mismatch",
+                        message=(
+                            f"CSV column mismatch in {repo_path} at line {lineno}: "
+                            f"expected {expected_cols} column(s), found {len(row)}"
+                        ),
+                    )
+    except UnicodeDecodeError as exc:
+        return [_invalid_utf8_finding(repo_path, exc)]
+    except csv.Error as exc:
+        return [
+            models.HealthFinding(
+                path=repo_path,
+                severity="error",
+                code="invalid_csv",
+                message=f"malformed CSV in {repo_path}: {exc}",
+            )
+        ]
+    return [mismatch] if mismatch is not None else []
+
+
+def _inspect_json(local_path: Path, repo_path: str) -> list[models.HealthFinding]:
+    try:
+        with open_bound_file(local_path, lambda: local_path.open("r", encoding="utf-8")) as handle:
+            json.load(handle)
+    except UnicodeDecodeError as exc:
+        return [_invalid_utf8_finding(repo_path, exc)]
+    except json.JSONDecodeError as exc:
+        return [
+            models.HealthFinding(
+                path=repo_path,
+                severity="error",
+                code="invalid_json",
+                message=f"invalid JSON in {repo_path}: {exc.msg} (line {exc.lineno})",
+            )
+        ]
+    return []
+
+
+def _inspect_plain_text(local_path: Path, repo_path: str) -> list[models.HealthFinding]:
+    decoder = codecs.getincrementaldecoder("utf-8")()
+    try:
+        with open_bound_file(local_path, lambda: local_path.open("rb")) as handle:
+            for chunk in iter(lambda: handle.read(_UTF8_CHUNK_BYTES), b""):
+                decoder.decode(chunk)
+        decoder.decode(b"", final=True)
+    except UnicodeDecodeError as exc:
+        return [_invalid_utf8_finding(repo_path, exc)]
+    return []
 
 
 def inspect_local_files(
@@ -112,127 +339,14 @@ def inspect_local_files(
             )
 
         ext = Path(repo_path).suffix.lower()
-        if ext in TEXT_EXTENSIONS:
-            raw = local_path.read_bytes()
-            try:
-                text = raw.decode("utf-8")
-            except UnicodeDecodeError as exc:
-                findings.append(
-                    models.HealthFinding(
-                        path=repo_path,
-                        severity="error",
-                        code="invalid_utf8",
-                        message=f"invalid UTF-8 encoding in {repo_path}: {exc}",
-                    )
-                )
-                continue
-
-            if ext == ".json":
-                try:
-                    json.loads(text)
-                except json.JSONDecodeError as exc:
-                    findings.append(
-                        models.HealthFinding(
-                            path=repo_path,
-                            severity="error",
-                            code="invalid_json",
-                            message=f"invalid JSON in {repo_path}: {exc.msg} (line {exc.lineno})",
-                        )
-                    )
-            elif ext == ".jsonl":
-                if raw.startswith(client.UTF8_BOM):
-                    findings.append(
-                        models.HealthFinding(
-                            path=repo_path,
-                            severity="warning",
-                            code="utf8_bom",
-                            message=f"JSONL file starts with UTF-8 BOM which may break some trainers: {repo_path}",
-                        )
-                    )
-                if b"\r\n" in raw:
-                    findings.append(
-                        models.HealthFinding(
-                            path=repo_path,
-                            severity="warning",
-                            code="crlf_line_endings",
-                            message=f"JSONL file uses CRLF line endings; prefer LF for Linux training jobs: {repo_path}",
-                        )
-                    )
-                non_empty = 0
-                seen_hashes: set[bytes] = set()
-                duplicates = 0
-                clean_text = text.lstrip("\ufeff")
-                for lineno, line in enumerate(clean_text.splitlines(), start=1):
-                    stripped = line.strip()
-                    if not stripped:
-                        continue
-                    non_empty += 1
-                    try:
-                        json.loads(stripped)
-                    except json.JSONDecodeError as exc:
-                        findings.append(
-                            models.HealthFinding(
-                                path=repo_path,
-                                severity="error",
-                                code="invalid_jsonl",
-                                message=(
-                                    f"invalid JSONL in {repo_path} at line {lineno}: {exc.msg}"
-                                ),
-                            )
-                        )
-                        break
-                    h = hashlib.sha256(stripped.encode("utf-8")).digest()
-                    if h in seen_hashes:
-                        duplicates += 1
-                    else:
-                        seen_hashes.add(h)
-                if non_empty == 0:
-                    findings.append(
-                        models.HealthFinding(
-                            path=repo_path,
-                            severity="error",
-                            code="empty_jsonl",
-                            message=f"JSONL file contains no records: {repo_path}",
-                        )
-                    )
-                elif duplicates > 0:
-                    findings.append(
-                        models.HealthFinding(
-                            path=repo_path,
-                            severity="warning",
-                            code="duplicate_jsonl_records",
-                            message=f"JSONL file contains {duplicates} exact duplicate record(s): {repo_path}",
-                        )
-                    )
-            elif ext == ".csv":
-                try:
-                    rows = list(csv.reader(io.StringIO(text.lstrip("\ufeff"))))
-                except csv.Error as exc:
-                    findings.append(
-                        models.HealthFinding(
-                            path=repo_path,
-                            severity="error",
-                            code="invalid_csv",
-                            message=f"malformed CSV in {repo_path}: {exc}",
-                        )
-                    )
-                    continue
-                if rows:
-                    expected_cols = len(rows[0])
-                    for lineno, row in enumerate(rows[1:], start=2):
-                        if row and len(row) != expected_cols:
-                            findings.append(
-                                models.HealthFinding(
-                                    path=repo_path,
-                                    severity="error",
-                                    code="csv_column_mismatch",
-                                    message=(
-                                        f"CSV column mismatch in {repo_path} at line {lineno}: "
-                                        f"expected {expected_cols} column(s), found {len(row)}"
-                                    ),
-                                )
-                            )
-                            break
+        if ext == ".jsonl":
+            findings.extend(_inspect_jsonl(local_path, repo_path))
+        elif ext == ".csv":
+            findings.extend(_inspect_csv(local_path, repo_path))
+        elif ext == ".json":
+            findings.extend(_inspect_json(local_path, repo_path))
+        elif ext in TEXT_EXTENSIONS:
+            findings.extend(_inspect_plain_text(local_path, repo_path))
     return findings
 
 

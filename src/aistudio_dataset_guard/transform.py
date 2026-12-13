@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import hashlib
 import io
@@ -10,11 +11,13 @@ import os
 import random
 import re
 import tempfile
+from collections.abc import Generator
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from . import config, paths, snapshot
 from .exceptions import UsageError, die
+from .inspector import open_bound_file
 
 SUPPORTED_TARGETS = frozenset({"jsonl", "csv", "tsv", "openai", "sharegpt"})
 
@@ -28,46 +31,108 @@ def _csv_row_bytes(row: list[str], delimiter: str) -> bytes:
     return buffer.getvalue().encode("utf-8")
 
 
-def _read_records(input_path: Path) -> list[dict[str, Any]]:
+def _iter_records(input_path: Path) -> Generator[dict[str, Any], None, None]:
+    """Yield input records one at a time so conversions run in O(1) memory."""
+
     suffix = input_path.suffix.lower()
-    raw = input_path.read_bytes()
-    try:
-        text = raw.decode("utf-8-sig")
-    except UnicodeDecodeError as exc:
-        die(f"Input file {input_path.name} is not valid UTF-8: {exc}", error=UsageError)
     if suffix == ".jsonl":
-        records: list[dict[str, Any]] = []
-        for idx, line in enumerate(text.splitlines(), start=1):
-            stripped = line.strip()
-            if not stripped:
-                continue
-            try:
-                obj = json.loads(stripped)
-            except json.JSONDecodeError as exc:
-                die(f"Invalid JSONL at line {idx} of {input_path.name}: {exc}", error=UsageError)
-            if not isinstance(obj, dict):
-                die(f"Expected JSON object at line {idx} of {input_path.name}.", error=UsageError)
-            records.append(obj)
-        return records
+        try:
+            with open_bound_file(
+                input_path, lambda: input_path.open("r", encoding="utf-8-sig", newline="")
+            ) as handle:
+                for idx, line in enumerate(handle, start=1):
+                    stripped = line.strip()
+                    if not stripped:
+                        continue
+                    try:
+                        obj = json.loads(stripped)
+                    except json.JSONDecodeError as exc:
+                        die(
+                            f"Invalid JSONL at line {idx} of {input_path.name}: {exc}",
+                            error=UsageError,
+                        )
+                    if not isinstance(obj, dict):
+                        die(
+                            f"Expected JSON object at line {idx} of {input_path.name}.",
+                            error=UsageError,
+                        )
+                    yield obj
+        except UnicodeDecodeError as exc:
+            die(f"Input file {input_path.name} is not valid UTF-8: {exc}", error=UsageError)
+        return
     if suffix in {".csv", ".tsv"}:
         delimiter = "\t" if suffix == ".tsv" else ","
         try:
-            reader = csv.DictReader(io.StringIO(text), delimiter=delimiter)
-            return [dict(row) for row in reader]
+            with open_bound_file(
+                input_path, lambda: input_path.open("r", encoding="utf-8-sig", newline="")
+            ) as handle:
+                reader = csv.DictReader(handle, delimiter=delimiter)
+                for row in reader:
+                    yield dict(row)
+        except UnicodeDecodeError as exc:
+            die(f"Input file {input_path.name} is not valid UTF-8: {exc}", error=UsageError)
         except csv.Error as exc:
             die(f"Malformed tabular file {input_path.name}: {exc}", error=UsageError)
+        return
     if suffix == ".json":
         try:
-            parsed = json.loads(text)
+            with open_bound_file(
+                input_path, lambda: input_path.open("r", encoding="utf-8-sig")
+            ) as handle:
+                parsed = json.load(handle)
+        except UnicodeDecodeError as exc:
+            die(f"Input file {input_path.name} is not valid UTF-8: {exc}", error=UsageError)
         except json.JSONDecodeError as exc:
             die(f"Invalid JSON in {input_path.name}: {exc}", error=UsageError)
         if not isinstance(parsed, list) or not all(isinstance(x, dict) for x in parsed):
             die(f"JSON input {input_path.name} must be a list of objects.", error=UsageError)
-        return list(parsed)
+        yield from parsed
+        return
     die(
         f"Unsupported input format: {input_path.name} (supported: .jsonl, .json, .csv, .tsv).",
         error=UsageError,
     )
+
+
+def _write_line_records(dst: IO[bytes], input_path: Path, fmt: str) -> int:
+    record_count = 0
+    with contextlib.closing(_iter_records(input_path)) as records:
+        for rec in records:
+            if fmt == "openai":
+                rec = _record_to_openai_messages(rec)
+            elif fmt == "sharegpt":
+                rec = _record_to_sharegpt(rec)
+            dst.write((json.dumps(rec, ensure_ascii=False) + "\n").encode("utf-8"))
+            record_count += 1
+    return record_count
+
+
+def _write_tabular_records(dst: IO[bytes], input_path: Path, delimiter: str) -> int:
+    fieldnames: list[str] = []
+    seen: set[str] = set()
+    with contextlib.closing(_iter_records(input_path)) as records:
+        for rec in records:
+            for key in rec:
+                if key not in seen:
+                    seen.add(key)
+                    fieldnames.append(key)
+    record_count = 0
+    if not fieldnames:
+        return record_count
+    with io.TextIOWrapper(dst, encoding="utf-8", newline="") as text:
+        writer = csv.DictWriter(
+            text, fieldnames=fieldnames, delimiter=delimiter, lineterminator="\n"
+        )
+        writer.writeheader()
+        with contextlib.closing(_iter_records(input_path)) as records:
+            for rec in records:
+                flat = {
+                    k: (json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else v)
+                    for k, v in rec.items()
+                }
+                writer.writerow(flat)
+                record_count += 1
+    return record_count
 
 
 def _record_to_openai_messages(rec: dict[str, Any]) -> dict[str, Any]:
@@ -144,43 +209,35 @@ def convert_dataset_file(
         )
     resolved_out.parent.mkdir(parents=True, exist_ok=True)
 
-    records = _read_records(resolved_in)
-    if fmt == "openai":
-        out_records = [_record_to_openai_messages(r) for r in records]
-        raw_out = ("\n".join(json.dumps(r, ensure_ascii=False) for r in out_records) + ("\n" if out_records else "")).encode("utf-8")
-    elif fmt == "sharegpt":
-        out_records = [_record_to_sharegpt(r) for r in records]
-        raw_out = ("\n".join(json.dumps(r, ensure_ascii=False) for r in out_records) + ("\n" if out_records else "")).encode("utf-8")
-    elif fmt == "jsonl":
-        raw_out = ("\n".join(json.dumps(r, ensure_ascii=False) for r in records) + ("\n" if records else "")).encode("utf-8")
-    else:
-        delimiter = "\t" if fmt == "tsv" else ","
-        fieldnames: list[str] = []
-        seen: set[str] = set()
-        for rec in records:
-            for k in rec:
-                if k not in seen:
-                    seen.add(k)
-                    fieldnames.append(k)
-        buf = io.StringIO()
-        writer = csv.DictWriter(buf, fieldnames=fieldnames, delimiter=delimiter, lineterminator="\n")
-        if fieldnames:
-            writer.writeheader()
-            for rec in records:
-                flat = {
-                    k: (json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else v)
-                    for k, v in rec.items()
-                }
-                writer.writerow(flat)
-        raw_out = buf.getvalue().encode("utf-8")
-
-    paths.atomic_write_bytes(resolved_out, raw_out)
+    record_count = 0
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=resolved_out.parent,
+            prefix=f".{resolved_out.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as dst:
+            tmp_path = Path(dst.name)
+            if fmt in {"jsonl", "openai", "sharegpt"}:
+                record_count = _write_line_records(dst, resolved_in, fmt)
+            else:
+                record_count = _write_tabular_records(
+                    dst, resolved_in, "\t" if fmt == "tsv" else ","
+                )
+        bytes_written = tmp_path.stat().st_size
+        os.replace(tmp_path, resolved_out)
+        tmp_path = None
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
     return {
         "input": str(resolved_in),
         "output": str(resolved_out),
         "targetFormat": fmt,
-        "records": len(records),
-        "bytes": len(raw_out),
+        "records": record_count,
+        "bytes": bytes_written,
     }
 
 

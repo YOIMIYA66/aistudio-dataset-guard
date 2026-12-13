@@ -11,6 +11,8 @@ import random
 import sys
 import threading
 import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any, cast
 from urllib.parse import quote, urlsplit
 
@@ -35,10 +37,64 @@ MAX_RETRY_AFTER_SECONDS = 30.0
 DEFAULT_CONNECT_TIMEOUT = 15
 DEFAULT_GET_TIMEOUT = 60
 DEFAULT_WRITE_TIMEOUT = 180
+DEFAULT_MAX_IN_FLIGHT_BYTES = 64 * 1024 * 1024
 
 _ORIG_REQUESTS_GET = getattr(requests, "get", None)
 _ORIG_REQUESTS_REQUEST = getattr(requests, "request", None)
 _THREAD_LOCAL = threading.local()
+
+
+class AdaptiveConcurrencyController:
+    def __init__(
+        self,
+        max_workers: int,
+        max_in_flight_bytes: int = DEFAULT_MAX_IN_FLIGHT_BYTES,
+        increase_after: int = 4,
+    ) -> None:
+        self.max_workers = max(1, max_workers)
+        self.max_in_flight_bytes = max_in_flight_bytes
+        self.increase_after = increase_after
+        self.current_limit = self.max_workers
+        self.active_slots = 0
+        self.in_flight_bytes = 0
+        self.success_streak = 0
+        self._condition = threading.Condition()
+
+    def on_throttle(self) -> int:
+        with self._condition:
+            self.current_limit = max(1, self.current_limit // 2)
+            self.success_streak = 0
+            self._condition.notify_all()
+            return self.current_limit
+
+    def on_success(self) -> int:
+        with self._condition:
+            self.success_streak += 1
+            if self.success_streak >= self.increase_after and self.current_limit < self.max_workers:
+                self.current_limit += 1
+                self.success_streak = 0
+                self._condition.notify_all()
+            return self.current_limit
+
+    @contextmanager
+    def acquire(self, byte_cost: int) -> Iterator[None]:
+        with self._condition:
+            self._condition.wait_for(
+                lambda: self.active_slots < self.current_limit
+                and (
+                    self.active_slots == 0
+                    or self.in_flight_bytes + byte_cost <= self.max_in_flight_bytes
+                )
+            )
+            self.active_slots += 1
+            self.in_flight_bytes += byte_cost
+        try:
+            yield
+        finally:
+            with self._condition:
+                self.active_slots -= 1
+                self.in_flight_bytes -= byte_cost
+                self._condition.notify_all()
 
 
 class _RateLimitGate:
@@ -47,6 +103,7 @@ class _RateLimitGate:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._resume_at = 0.0
+        self._throttle_listeners: set[Callable[[], object]] = set()
 
     def defer(self, delay_seconds: float) -> None:
         if not math.isfinite(delay_seconds) or delay_seconds <= 0:
@@ -56,6 +113,9 @@ class _RateLimitGate:
         with self._lock:
             if deadline > self._resume_at:
                 self._resume_at = deadline
+            listeners = tuple(self._throttle_listeners)
+        for listener in listeners:
+            listener()
 
     def wait(self) -> float:
         with self._lock:
@@ -68,6 +128,14 @@ class _RateLimitGate:
     def reset(self) -> None:
         with self._lock:
             self._resume_at = 0.0
+
+    def register_throttle_listener(self, callback: Callable[[], object]) -> None:
+        with self._lock:
+            self._throttle_listeners.add(callback)
+
+    def unregister_throttle_listener(self, callback: Callable[[], object]) -> None:
+        with self._lock:
+            self._throttle_listeners.discard(callback)
 
 
 _RATE_LIMIT_GATE = _RateLimitGate()
@@ -264,14 +332,11 @@ def request_json(
         if resp.status_code in RETRY_STATUSES and attempt < attempts:
             retry_after = _parse_retry_after(resp)
             delay = retry_after if retry_after is not None else _backoff_seconds(attempt)
-            if resp.status_code == 429 or retry_after is not None:
-                _RATE_LIMIT_GATE.defer(delay)
-                t0 = time.monotonic()
-                time.sleep(delay)
-                if delay > 0 and (time.monotonic() - t0) < delay * 0.5:
-                    _RATE_LIMIT_GATE.reset()
-            else:
-                time.sleep(delay)
+            _RATE_LIMIT_GATE.defer(delay)
+            t0 = time.monotonic()
+            time.sleep(delay)
+            if delay > 0 and (time.monotonic() - t0) < delay * 0.5:
+                _RATE_LIMIT_GATE.reset()
             continue
         break
     if resp.status_code >= 400:
@@ -315,14 +380,11 @@ def _get_with_retry(
             last_error = f"HTTP {resp.status_code}"
             retry_after = _parse_retry_after(resp)
             delay = retry_after if retry_after is not None else _backoff_seconds(attempt)
-            if resp.status_code == 429 or retry_after is not None:
-                _RATE_LIMIT_GATE.defer(delay)
-                t0 = time.monotonic()
-                time.sleep(delay)
-                if delay > 0 and (time.monotonic() - t0) < delay * 0.5:
-                    _RATE_LIMIT_GATE.reset()
-            else:
-                time.sleep(delay)
+            _RATE_LIMIT_GATE.defer(delay)
+            t0 = time.monotonic()
+            time.sleep(delay)
+            if delay > 0 and (time.monotonic() - t0) < delay * 0.5:
+                _RATE_LIMIT_GATE.reset()
             continue
         time.sleep(_backoff_seconds(attempt))
     die(f"GET {url} failed after {MAX_GET_ATTEMPTS} attempt(s): {last_error}", error=RemoteError)
