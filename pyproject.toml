@@ -52,6 +52,9 @@ dev = [
   "build>=1.2.0",
   "twine>=5.1.0",
 ]
+parquet = [
+  "pyarrow>=14.0.0",
+]
 
 [project.scripts]
 aistudio-dataset-guard = "aistudio_dataset_guard.cli:main"

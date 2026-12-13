@@ -105,11 +105,18 @@ class GuardClient:
         deep: bool = False,
         remote: bool = True,
         extensions: str | None = None,
+        schema: str | None = None,
+        check_media: bool = False,
     ) -> list[models.HealthFinding]:
         """Run local (and optionally remote) preflight checks and return findings."""
 
         files = self._collect(path, path_in_repo)
-        findings = inspector.inspect_local_files(files, deep=deep)
+        inspect_kwargs: dict[str, Any] = {"deep": deep}
+        if schema is not None:
+            inspect_kwargs["schema"] = schema
+        if check_media:
+            inspect_kwargs["check_media"] = True
+        findings = inspector.inspect_local_files(files, **inspect_kwargs)
         if not remote:
             return findings
 
@@ -502,11 +509,22 @@ class GuardClient:
             force=force,
         )
 
-    def audit(self, path: str | Path) -> dict[str, Any]:
+    def audit(
+        self,
+        path: str | Path,
+        *,
+        schema: str | None = None,
+        check_media: bool = False,
+    ) -> dict[str, Any]:
         """Run full readiness audit (deep health + secret/PII scan + stats) returning 0-100 score."""
 
         files = self._collect(path)
-        return pipeline.compute_readiness_audit(files)
+        audit_kwargs: dict[str, Any] = {}
+        if schema is not None:
+            audit_kwargs["schema"] = schema
+        if check_media:
+            audit_kwargs["check_media"] = True
+        return pipeline.compute_readiness_audit(files, **audit_kwargs)
 
     def run_pipeline(
         self,
@@ -514,12 +532,25 @@ class GuardClient:
         *,
         steps: list[str],
         apply: bool = False,
+        schema: str | None = None,
+        check_media: bool = False,
     ) -> dict[str, Any]:
         """Run a declarative local dataset preparation pipeline."""
 
         files = self._collect(local_dir)
+        pipeline_kwargs: dict[str, Any] = {}
+        if schema is not None:
+            pipeline_kwargs["schema"] = schema
+        if check_media:
+            pipeline_kwargs["check_media"] = True
         return pipeline.run_local_pipeline(
-            Path(local_dir), files, steps=steps, apply=apply, repo_id=self.repo_id, branch=self.branch
+            Path(local_dir),
+            files,
+            steps=steps,
+            apply=apply,
+            repo_id=self.repo_id,
+            branch=self.branch,
+            **pipeline_kwargs,
         )
 
     @staticmethod

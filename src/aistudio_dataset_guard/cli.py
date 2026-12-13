@@ -34,6 +34,7 @@ from . import (
     security,
     snapshot,
     transform,
+    validators,
 )
 from .exceptions import (
     GuardError,
@@ -700,7 +701,18 @@ def _cmd_check(rest: list[str]) -> None:
     parser.add_argument(
         "--deep",
         action="store_true",
-        help="Run deep dataset health checks (empty files, UTF-8, JSON/JSONL integrity, large files)",
+        help="Run deep dataset health checks (empty files, UTF-8, JSON/JSONL/Parquet integrity, large files)",
+    )
+    parser.add_argument(
+        "--schema",
+        choices=tuple(sorted(validators.SUPPORTED_SCHEMAS)),
+        default=None,
+        help="Validate SFT/chat record schema (openai-chat, sharegpt, alpaca, auto)",
+    )
+    parser.add_argument(
+        "--check-media",
+        action="store_true",
+        help="Verify local multimodal media references exist, are not LFS pointers, and match file headers",
     )
     parser.add_argument("--sarif", help="Write SARIF 2.1.0 report to this path for GitHub Code Scanning")
     parser.add_argument("--fail-on-warning", action="store_true", help="Treat warnings as preflight failures (exit 10)")
@@ -718,7 +730,12 @@ def _cmd_check(rest: list[str]) -> None:
 
     excludes = list(proj.ignore) + list(args.exclude or [])
     files = _collect_files(args.path, args.path_in_repo, excludes=excludes)
-    local_findings = inspector.inspect_local_files(files, deep=args.deep)
+    inspect_kwargs: dict[str, Any] = {"deep": args.deep}
+    if args.schema is not None:
+        inspect_kwargs["schema"] = args.schema
+    if args.check_media:
+        inspect_kwargs["check_media"] = True
+    local_findings = inspector.inspect_local_files(files, **inspect_kwargs)
     findings: list[tuple[str, str]] = []
     warnings: list[tuple[str, str]] = []
     for item in local_findings:
@@ -1676,12 +1693,12 @@ def _cmd_convert(rest: list[str]) -> None:
         prog="aistudio-guard convert",
         description="Convert between JSONL, JSON, CSV, TSV, OpenAI chat JSONL, and ShareGPT JSONL.",
     )
-    parser.add_argument("path", help="Input dataset file (.jsonl, .json, .csv, .tsv)")
+    parser.add_argument("path", help="Input dataset file (.jsonl, .json, .csv, .tsv, .parquet)")
     parser.add_argument("--output", required=True, help="Output file path")
     parser.add_argument(
         "--to",
         required=True,
-        choices=("jsonl", "csv", "tsv", "openai", "sharegpt"),
+        choices=("jsonl", "csv", "tsv", "openai", "sharegpt", "parquet"),
         help="Target dataset format",
     )
     parser.add_argument("--force", action="store_true", help="Overwrite existing output file")
@@ -1751,6 +1768,17 @@ def _cmd_audit(rest: list[str]) -> None:
     parser.add_argument("--html", help="Write a self-contained HTML readiness report to this path")
     parser.add_argument("--sarif", help="Write a SARIF 2.1.0 report to this path")
     parser.add_argument("--min-score", type=int, default=None, help="Minimum passing score (default: 80 or .aistudio-guard.toml)")
+    parser.add_argument(
+        "--schema",
+        choices=tuple(sorted(validators.SUPPORTED_SCHEMAS)),
+        default=None,
+        help="Validate SFT/chat record schema (openai-chat, sharegpt, alpaca, auto)",
+    )
+    parser.add_argument(
+        "--check-media",
+        action="store_true",
+        help="Verify local multimodal media references exist, are not LFS pointers, and match file headers",
+    )
     parser.add_argument("--exclude", action="append", default=[])
     parser.add_argument("--json", action="store_true", help="Emit one JSON report on stdout")
     args = parser.parse_args(rest)
@@ -1765,7 +1793,12 @@ def _cmd_audit(rest: list[str]) -> None:
         if args.min_score is not None
         else (proj.min_audit_score if proj.min_audit_score is not None else 80)
     )
-    audit = pipeline.compute_readiness_audit(files)
+    audit_kwargs: dict[str, Any] = {}
+    if args.schema is not None:
+        audit_kwargs["schema"] = args.schema
+    if args.check_media:
+        audit_kwargs["check_media"] = True
+    audit = pipeline.compute_readiness_audit(files, **audit_kwargs)
     reporters.set_data({k: v for k, v in audit.items() if k != "_finding_objects"})
     counts = audit["counts"]
     reporters.line(
@@ -1809,6 +1842,17 @@ def _cmd_pipeline(rest: list[str]) -> None:
     parser.add_argument("--branch")
     parser.add_argument("--html", help="Optional HTML report output path for the audit step")
     parser.add_argument("--sarif", help="Optional SARIF output path for the audit step")
+    parser.add_argument(
+        "--schema",
+        choices=tuple(sorted(validators.SUPPORTED_SCHEMAS)),
+        default=None,
+        help="Validate SFT/chat record schema during check/audit steps",
+    )
+    parser.add_argument(
+        "--check-media",
+        action="store_true",
+        help="Verify local multimodal media references during check/audit steps",
+    )
     parser.add_argument("--exclude", action="append", default=[])
     parser.add_argument("--format", choices=("tab", "table"), default="tab")
     parser.add_argument("--json", action="store_true", help="Emit one JSON report on stdout")
@@ -1820,6 +1864,11 @@ def _cmd_pipeline(rest: list[str]) -> None:
     excludes = list(proj.ignore) + list(args.exclude or [])
     files = _collect_files(args.path, None, excludes=excludes)
     steps = [s.strip() for s in args.steps.split(",") if s.strip()]
+    pipeline_kwargs: dict[str, Any] = {}
+    if args.schema is not None:
+        pipeline_kwargs["schema"] = args.schema
+    if args.check_media:
+        pipeline_kwargs["check_media"] = True
     res = pipeline.run_local_pipeline(
         Path(args.path),
         files,
@@ -1830,6 +1879,7 @@ def _cmd_pipeline(rest: list[str]) -> None:
         html_output=Path(args.html) if args.html else None,
         sarif_output=Path(args.sarif) if args.sarif else None,
         excludes=excludes,
+        **pipeline_kwargs,
     )
     reporters.set_data(res)
     if args.format == "table" and not reporters.json_mode():

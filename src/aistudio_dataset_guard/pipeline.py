@@ -24,6 +24,7 @@ from . import (
     inspector,
     lfs,
     models,
+    parquet_io,
     paths,
     profiler,
     receipt,
@@ -31,6 +32,7 @@ from . import (
     sarif,
     security,
     snapshot,
+    validators,
 )
 from .exceptions import PreflightError, UsageError, die
 
@@ -605,6 +607,7 @@ def _assemble_audit_profile(file_profiles: list[dict[str, Any]]) -> dict[str, An
     total_jsonl_dupes = 0
     total_est_tokens = 0
     total_tabular_rows = 0
+    total_parquet_rows = 0
     for entry in file_profiles:
         size = int(entry["bytes"])
         suffix = str(entry["extension"])
@@ -613,10 +616,14 @@ def _assemble_audit_profile(file_profiles: list[dict[str, Any]]) -> dict[str, An
         ext_bytes[suffix] += size
         detail = entry.get("profile")
         if isinstance(detail, dict):
-            if detail.get("format") == "jsonl":
+            fmt = detail.get("format")
+            if fmt == "jsonl":
                 total_jsonl_records += int(detail["records"])
                 total_jsonl_dupes += int(detail["duplicates"])
                 total_est_tokens += int(detail["estimatedTokens"])
+            elif fmt == "parquet":
+                total_parquet_rows += int(detail["rows"])
+                total_est_tokens += int(detail.get("estimatedTokens", 0))
             else:
                 total_tabular_rows += int(detail["rows"])
     return {
@@ -630,6 +637,7 @@ def _assemble_audit_profile(file_profiles: list[dict[str, Any]]) -> dict[str, An
         else 0.0,
         "estimatedTokens": total_est_tokens,
         "tabularRows": total_tabular_rows,
+        "parquetRows": total_parquet_rows,
         "extensions": [
             {
                 "extension": ext,
@@ -753,6 +761,24 @@ def _single_pass_audit_inputs(
                             counts_by_rule=counts_by_rule,
                         )
                     )
+                elif suffix == ".parquet":
+                    if health_suffix == ".parquet":
+                        health_findings.extend(
+                            parquet_io.inspect_parquet_file(local_path, repo_path)
+                        )
+                    if parquet_io.has_pyarrow():
+                        for row_no, col_name, text_val in parquet_io.iter_parquet_text_values(
+                            local_path
+                        ):
+                            security._record_rule_matches(
+                                scan_findings,
+                                counts_by_rule,
+                                repo_path,
+                                f"row {row_no} ({col_name})",
+                                text_val,
+                                security.DEFAULT_RULES,
+                            )
+                        detail = parquet_io.profile_parquet_file(local_path)
                 elif suffix in security.TEXT_SCAN_EXTENSIONS or health_suffix in {".txt", ".md"}:
                     health_findings.extend(
                         _stream_audit_text(
@@ -785,8 +811,12 @@ def compute_readiness_audit(
     health_findings: list[models.HealthFinding] | None = None,
     scan_result: dict[str, Any] | None = None,
     profile: dict[str, Any] | None = None,
+    schema: str | None = None,
+    check_media: bool = False,
 ) -> dict[str, Any]:
     """Run deep health check, secret/PII scan, and ML profiler to produce a 0-100 readiness score."""
+
+    normalized_schema = validators.validate_schema_name(schema)
 
     if (
         health_findings is None
@@ -807,6 +837,16 @@ def compute_readiness_audit(
             else security.scan_dataset_files(files, redact=False, apply=False)
         )
         resolved_profile = profile if profile is not None else profiler.profile_dataset(files)
+
+    if health_findings is None:
+        extra_health: list[models.HealthFinding] = []
+        if normalized_schema is not None:
+            extra_health.extend(validators.validate_dataset_schema(files, schema=normalized_schema))
+        if check_media:
+            extra_health.extend(validators.validate_multimodal_references(files))
+        if extra_health:
+            resolved_health = resolved_health + extra_health
+
     scan_findings: list[models.HealthFinding] = resolved_scan["findings"]
 
     all_findings = resolved_health + scan_findings
@@ -961,6 +1001,8 @@ def run_local_pipeline(
     html_output: Path | None = None,
     sarif_output: Path | None = None,
     excludes: list[str] | None = None,
+    schema: str | None = None,
+    check_media: bool = False,
 ) -> dict[str, Any]:
     """Execute a fail-fast declarative local dataset preparation pipeline."""
 
@@ -972,6 +1014,7 @@ def run_local_pipeline(
                 f"Unsupported pipeline step {step!r}. Supported: {', '.join(sorted(SUPPORTED_PIPELINE_STEPS))}.",
                 error=UsageError,
             )
+    normalized_schema = validators.validate_schema_name(schema)
 
     step_results: list[dict[str, Any]] = []
     started_all = time.monotonic()
@@ -1019,6 +1062,8 @@ def run_local_pipeline(
                     break
         if (
             has_later_read_only
+            and schema is None
+            and not check_media
             and cached_health is None
             and cached_scan is None
             and cached_profile is None
@@ -1051,7 +1096,12 @@ def run_local_pipeline(
             findings = (
                 cached_health
                 if cached_health is not None
-                else inspector.inspect_local_files(active_files, deep=True)
+                else inspector.inspect_local_files(
+                    active_files,
+                    deep=True,
+                    schema=normalized_schema,
+                    check_media=check_media,
+                )
             )
             cached_health = findings
             errs = [f for f in findings if f.severity != "warning"]
@@ -1068,6 +1118,8 @@ def run_local_pipeline(
                 health_findings=cached_health,
                 scan_result=cached_scan,
                 profile=cached_profile,
+                schema=normalized_schema,
+                check_media=check_media,
             )
             detail = f"score={audit['score']}/100 grade={audit['grade']}"
             if html_output is not None:

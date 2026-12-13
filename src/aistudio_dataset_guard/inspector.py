@@ -16,7 +16,19 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import IO, Any
 
-from . import client, config, formatting, lfs, models, paths, receipt, security, snapshot
+from . import (
+    client,
+    config,
+    formatting,
+    lfs,
+    models,
+    parquet_io,
+    paths,
+    receipt,
+    security,
+    snapshot,
+    validators,
+)
 from .exceptions import SnapshotDriftError, UsageError, die
 
 TEXT_EXTENSIONS = frozenset({".jsonl", ".json", ".csv", ".tsv", ".txt", ".md"})
@@ -271,6 +283,8 @@ def inspect_local_files(
     *,
     deep: bool = False,
     large_file_bytes: int = config.LARGE_FILE_WARN_BYTES,
+    schema: str | None = None,
+    check_media: bool = False,
 ) -> list[models.HealthFinding]:
     """Inspect bound local files for LFS pointers, config hazards, and optional deep integrity."""
 
@@ -345,8 +359,16 @@ def inspect_local_files(
             findings.extend(_inspect_csv(local_path, repo_path))
         elif ext == ".json":
             findings.extend(_inspect_json(local_path, repo_path))
+        elif ext == ".parquet":
+            findings.extend(parquet_io.inspect_parquet_file(local_path, repo_path))
         elif ext in TEXT_EXTENSIONS:
             findings.extend(_inspect_plain_text(local_path, repo_path))
+    if schema is not None:
+        normalized_schema = validators.validate_schema_name(schema)
+        if normalized_schema is not None:
+            findings.extend(validators.validate_dataset_schema(files, schema=normalized_schema))
+    if check_media:
+        findings.extend(validators.validate_multimodal_references(files))
     return findings
 
 
