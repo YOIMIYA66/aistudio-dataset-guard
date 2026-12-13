@@ -8,9 +8,6 @@ import importlib.metadata
 import json
 import os
 import sys
-import tempfile
-import threading
-import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -19,6 +16,7 @@ from . import (
     cleanup,
     client,
     config,
+    engine,
     formatting,
     ignore,
     inspector,
@@ -35,7 +33,6 @@ from . import (
     security,
     snapshot,
     transform,
-    verifier,
 )
 from .exceptions import (
     GuardError,
@@ -464,289 +461,57 @@ def _run_legacy(args: argparse.Namespace) -> None:
         )
         return
 
-    upload_state = (
-        receipt.load_upload_state(resolved_state_path, repo_id=args.repo_id, branch=branch)
-        if resolved_state_path is not None
-        else None
-    )
-    local_sha256_map: dict[str, str] = {}
-    precomputed_digests: dict[str, tuple[int, str, str]] = {}
-    preflight_candidates: list[tuple[Path, str]] = []
-    resumed_skipped: set[str] = set()
-    if upload_state is not None:
-        resume_candidates: list[tuple[Path, str, str]] = []
-        for lp, rp in files:
-            size, digest, blob_sha = receipt.dual_hash_file(lp)
-            local_sha256_map[rp] = digest
-            precomputed_digests[rp] = (size, digest, blob_sha)
-            if resume and receipt.is_completed_in_state(upload_state, rp, digest):
-                resume_candidates.append((lp, rp, blob_sha))
-            else:
-                preflight_candidates.append((lp, rp))
-        if resume_candidates:
-            verified_skips = inspector.resolve_resumed_skips(
-                args.repo_id, token, resume_candidates, branch=branch, workers=workers
-            )
-            for lp, rp, _blob_sha in resume_candidates:
-                if rp in verified_skips:
-                    resumed_skipped.add(rp)
-                    reporters.line(f"SKIPPED_RESUMED\t{rp}")
-                else:
-                    upload_state["completed"].pop(rp, None)
-                    preflight_candidates.append((lp, rp))
-    else:
-        preflight_candidates = list(files)
+    _remove_rules = None
+    if args.remove_lfs_rules:
 
-    use_extended_preflight = (
-        (branch != config.DEFAULT_BRANCH or workers > 1 or skip_unchanged)
-        and getattr(verifier.preflight_upload_targets, "__module__", "")
-        == "aistudio_dataset_guard.verifier"
-    )
-    if not preflight_candidates:
-        authorized_targets: dict[str, str | None] = {}
-    elif use_extended_preflight:
-        authorized_targets = inspector.preflight_upload_targets(
-            args.repo_id,
-            token,
-            preflight_candidates,
-            overwrite_existing=args.overwrite_existing,
-            expected_remote_sha=args.expected_remote_sha,
-            branch=branch,
-            workers=workers,
-            skip_unchanged=skip_unchanged,
-        )
-    else:
-        authorized_targets = verifier.preflight_upload_targets(
-            args.repo_id,
-            token,
-            preflight_candidates,
-            overwrite_existing=args.overwrite_existing,
-            expected_remote_sha=args.expected_remote_sha,
-        )
-    for rp in resumed_skipped:
-        authorized_targets[rp] = inspector.SKIP_UNCHANGED_MARKER
-    active_files = [
-        (local_path, repo_path)
-        for local_path, repo_path in files
-        if authorized_targets[repo_path] != inspector.SKIP_UNCHANGED_MARKER
-    ]
-    extensions = local_sources.upload_extensions(active_files, args.extensions)
-
-    upload_sizes: dict[str, int] = {}
-    upload_shas: dict[str, str] = {}
-    upload_offsets: dict[str, int] = {}
-    with tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024) as snapshot_buf:
-        if args.dry_run:
-            for local_path, repo_path in active_files:
-                lfs.assert_not_local_lfs_pointer(
-                    repo_path, local_sources.read_bound_prefix(local_path, 1024)
-                )
-        else:
-            for local_path, repo_path in active_files:
-                upload_offsets[repo_path] = snapshot_buf.tell()
-                data = local_path.read_bytes()
-                lfs.assert_not_local_lfs_pointer(repo_path, data)
-                if len(data) > config.LARGE_FILE_WARN_BYTES:
-                    reporters.note(
-                        f"WARNING: {repo_path} is {len(data)} bytes and may approach contents API limits."
-                    )
-                snapshot_buf.write(data)
-                data_sha256 = receipt.sha256_bytes(data)
-                data_blob_sha = client.git_blob_sha(data)
-                upload_sizes[repo_path] = len(data)
-                upload_shas[repo_path] = data_blob_sha
-                local_sha256_map[repo_path] = data_sha256
-                precomputed_digests[repo_path] = (len(data), data_sha256, data_blob_sha)
-                del data
-            snapshot_buf.seek(0)
-
-        if args.remove_lfs_rules:
+        def _remove_rules(exts: set[str]) -> list[str]:
             if branch == config.DEFAULT_BRANCH:
-                removed = lfs.remove_lfs_rules(
+                return lfs.remove_lfs_rules(
                     args.repo_id,
                     token,
-                    extensions,
+                    exts,
                     manifest_path=Path(args.lfs_rule_manifest),
                     manifest_sha256=args.lfs_rule_manifest_sha256,
                     confirm=args.confirm_lfs_rule_change,
                     expected_gitattributes_sha=args.expected_gitattributes_sha,
                     dry_run=args.dry_run,
                 )
-            else:
-                removed = lfs.remove_lfs_rules(
-                    args.repo_id,
-                    token,
-                    extensions,
-                    manifest_path=Path(args.lfs_rule_manifest),
-                    manifest_sha256=args.lfs_rule_manifest_sha256,
-                    confirm=args.confirm_lfs_rule_change,
-                    expected_gitattributes_sha=args.expected_gitattributes_sha,
-                    dry_run=args.dry_run,
-                    branch=branch,
-                )
-            rule_action = "WOULD_REMOVE_LFS_RULE" if args.dry_run else "REMOVED_LFS_RULE"
-            for line in removed:
-                reporters.line(f"{rule_action}\t{line}")
-
-        if args.dry_run:
-            for _local_path, repo_path in active_files:
-                reporters.line(f"WOULD_UPLOAD\t{repo_path}")
-            return
-
-        total = len(active_files)
-        total_bytes = sum(upload_sizes.values())
-        upload_started = time.monotonic()
-        bytes_uploaded = 0
-
-        if upload_workers > 1 and total > 1:
-            upload_items = [
-                (repo_path, upload_offsets[repo_path], upload_sizes[repo_path])
-                for _local_path, repo_path in active_files
-            ]
-            buf_lock = threading.Lock()
-            state_lock = threading.Lock()
-            completed_count = 0
-
-            def _upload_one(item: tuple[str, int, int]) -> None:
-                nonlocal bytes_uploaded, completed_count
-                repo_path, offset, size = item
-                with buf_lock:
-                    snapshot_buf.seek(offset)
-                    data = snapshot_buf.read(size)
-                try:
-                    _write_remote_file(
-                        args.repo_id,
-                        repo_path,
-                        data,
-                        token,
-                        f"upload real file {repo_path}",
-                        authorized_remote_sha=authorized_targets[repo_path],
-                        branch=branch,
-                    )
-                except Exception as exc:
-                    with state_lock:
-                        if upload_state is not None and resolved_state_path is not None:
-                            saved = receipt.record_upload_state_entry(
-                                resolved_state_path, upload_state, repo_path, error=str(exc)
-                            )
-                            reporters.line(f"STATE_SAVED\t{saved}")
-                    raise
-                with state_lock:
-                    if upload_state is not None and resolved_state_path is not None:
-                        receipt.record_upload_state_entry(
-                            resolved_state_path,
-                            upload_state,
-                            repo_path,
-                            sha256=local_sha256_map.get(repo_path) or receipt.sha256_bytes(data),
-                            size=len(data),
-                        )
-                    bytes_uploaded += len(data)
-                    completed_count += 1
-                    elapsed = time.monotonic() - upload_started
-                    rate = formatting.format_throughput(bytes_uploaded, elapsed)
-                    eta = formatting.format_eta(bytes_uploaded, total_bytes, elapsed)
-                    reporters.progress(
-                        completed_count,
-                        total,
-                        f"Uploaded {repo_path} ({formatting.human_bytes(len(data))}, {rate}, {eta})",
-                    )
-                    reporters.line(f"UPLOADED\t{repo_path}\t{len(data)} bytes")
-
-            with ThreadPoolExecutor(max_workers=min(upload_workers, total)) as pool:
-                list(pool.map(_upload_one, upload_items))
-        else:
-            for index, (_local_path, repo_path) in enumerate(active_files, start=1):
-                data = snapshot_buf.read(upload_sizes[repo_path])
-                elapsed = time.monotonic() - upload_started
-                rate = formatting.format_throughput(bytes_uploaded, elapsed) if bytes_uploaded else "-"
-                eta = formatting.format_eta(bytes_uploaded, total_bytes, elapsed) if bytes_uploaded else "ETA --:--"
-                reporters.progress(
-                    index,
-                    total,
-                    f"Uploading {repo_path} ({formatting.human_bytes(len(data))}, {rate}, {eta})",
-                )
-                try:
-                    _write_remote_file(
-                        args.repo_id,
-                        repo_path,
-                        data,
-                        token,
-                        f"upload real file {repo_path}",
-                        authorized_remote_sha=authorized_targets[repo_path],
-                        branch=branch,
-                    )
-                except Exception as exc:
-                    if upload_state is not None and resolved_state_path is not None:
-                        saved = receipt.record_upload_state_entry(
-                            resolved_state_path, upload_state, repo_path, error=str(exc)
-                        )
-                        reporters.line(f"STATE_SAVED\t{saved}")
-                    raise
-                if upload_state is not None and resolved_state_path is not None:
-                    receipt.record_upload_state_entry(
-                        resolved_state_path,
-                        upload_state,
-                        repo_path,
-                        sha256=local_sha256_map.get(repo_path) or receipt.sha256_bytes(data),
-                        size=len(data),
-                    )
-                bytes_uploaded += len(data)
-                reporters.line(f"UPLOADED\t{repo_path}\t{len(data)} bytes")
-                del data
-
-    failures = 0
-    if args.verify:
-        failed_verify_paths: list[str] = []
-        failures += inspector.verify_files(
-            args.repo_id,
-            active_files,
-            token,
-            expected_sizes=upload_sizes,
-            expected_shas=upload_shas,
-            branch=branch,
-            workers=workers,
-            failed_paths=failed_verify_paths,
-        )
-        if failed_verify_paths and upload_state is not None and resolved_state_path is not None:
-            for bad_path in failed_verify_paths:
-                receipt.record_upload_state_entry(
-                    resolved_state_path,
-                    upload_state,
-                    bad_path,
-                    error="post-upload verification failed",
-                )
-        verify_lfs_ok = (
-            lfs.verify_lfs_rules(args.repo_id, token, extensions)
-            if branch == config.DEFAULT_BRANCH
-            else lfs.verify_lfs_rules(args.repo_id, token, extensions, branch=branch)
-        )
-        if not verify_lfs_ok:
-            failures += 1
-
-    if failures:
-        die(f"Verification failed for {failures} check(s).", error=VerificationError)
-
-    if receipt_path:
-        statuses = {
-            repo_path: (
-                "skipped"
-                if authorized_targets[repo_path] == inspector.SKIP_UNCHANGED_MARKER
-                else "uploaded"
+            return lfs.remove_lfs_rules(
+                args.repo_id,
+                token,
+                exts,
+                manifest_path=Path(args.lfs_rule_manifest),
+                manifest_sha256=args.lfs_rule_manifest_sha256,
+                confirm=args.confirm_lfs_rule_change,
+                expected_gitattributes_sha=args.expected_gitattributes_sha,
+                dry_run=args.dry_run,
+                branch=branch,
             )
-            for _lp, repo_path in files
-        }
-        payload = receipt.build_receipt(
-            files,
-            repo_id=args.repo_id,
-            branch=branch,
-            tool_version=__version__,
-            statuses=statuses,
-            workers=workers,
-            precomputed=precomputed_digests,
-        )
-        resolved_receipt, receipt_digest = receipt.write_receipt(
-            Path(receipt_path), payload, force=True
-        )
+
+    result = engine.execute_upload_batch(
+        files=files,
+        repo_id=args.repo_id,
+        token=token,
+        branch=branch,
+        workers=workers,
+        upload_workers=upload_workers,
+        overwrite_existing=args.overwrite_existing,
+        expected_remote_sha=args.expected_remote_sha,
+        skip_unchanged=skip_unchanged,
+        state_file=resolved_state_path,
+        resume=resume,
+        verify_after=args.verify,
+        receipt_path=Path(receipt_path) if receipt_path else None,
+        dry_run=args.dry_run,
+        remove_lfs_rules=_remove_rules,
+        extensions=args.extensions,
+        dataset_root=root,
+        write_fn=_write_remote_file,
+        legacy_preflight=True,
+        cli_output=True,
+    )
+    if result.receipt_info is not None:
+        resolved_receipt, receipt_digest = result.receipt_info
         reporters.line(f"RECEIPT\t{resolved_receipt}")
         reporters.line(f"RECEIPT_SHA256\t{receipt_digest}")
 
@@ -1167,136 +932,22 @@ def _cmd_sync(rest: list[str]) -> None:
         reporters.line("SYNC_DRY_RUN\tRe-run with --apply to upload planned additions and updates.")
         return
 
-    local_map = {repo_path: local_path for local_path, repo_path in files}
-    actionable = [item for item in plan.items if item.action in ("add", "update")]
-    has_remote_gitattributes = any(item.path == ".gitattributes" for item in plan.items)
-    if actionable and has_remote_gitattributes:
-        sync_pairs = [(local_map[item.path], item.path) for item in actionable]
-        sync_exts = snapshot.upload_extensions(sync_pairs, proj.extensions)
-        lfs.assert_no_blocking_lfs_rules(repo_id, token, sync_exts, branch=branch)
-    uploaded_pairs: list[tuple[Path, str]] = []
-    upload_sizes: dict[str, int] = {}
-    upload_shas: dict[str, str] = {}
-    sync_digests: dict[str, tuple[int, str, str]] = {}
-    upload_offsets: dict[str, int] = {}
-
-    with tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024) as snap_buf:
-        for item in actionable:
-            upload_offsets[item.path] = snap_buf.tell()
-            raw = local_map[item.path].read_bytes()
-            lfs.assert_not_local_lfs_pointer(item.path, raw)
-            snap_buf.write(raw)
-            blob_sha = client.git_blob_sha(raw)
-            upload_sizes[item.path] = len(raw)
-            upload_shas[item.path] = blob_sha
-            sync_digests[item.path] = (len(raw), receipt.sha256_bytes(raw), blob_sha)
-            del raw
-        snap_buf.seek(0)
-
-        total = len(actionable)
-        total_bytes = sum(upload_sizes.values())
-        started = time.monotonic()
-        bytes_done = 0
-
-        if upload_workers > 1 and total > 1:
-            buf_lock = threading.Lock()
-            state_lock = threading.Lock()
-            done_count = 0
-
-            def _sync_one(item: models.SyncItem) -> None:
-                nonlocal bytes_done, done_count
-                with buf_lock:
-                    snap_buf.seek(upload_offsets[item.path])
-                    data = snap_buf.read(upload_sizes[item.path])
-                _write_remote_file(
-                    repo_id,
-                    item.path,
-                    data,
-                    token,
-                    f"sync real file {item.path}",
-                    authorized_remote_sha=item.remote_sha if item.action == "update" else None,
-                    branch=branch,
-                )
-                with state_lock:
-                    bytes_done += len(data)
-                    done_count += 1
-                    elapsed = time.monotonic() - started
-                    rate = formatting.format_throughput(bytes_done, elapsed)
-                    eta = formatting.format_eta(bytes_done, total_bytes, elapsed)
-                    reporters.progress(
-                        done_count,
-                        total,
-                        f"Synced {item.path} ({formatting.human_bytes(len(data))}, {rate}, {eta})",
-                    )
-                    reporters.line(f"UPLOADED\t{item.path}\t{len(data)} bytes")
-                    uploaded_pairs.append((local_map[item.path], item.path))
-
-            with ThreadPoolExecutor(max_workers=min(upload_workers, total)) as pool:
-                list(pool.map(_sync_one, actionable))
-        else:
-            for idx, item in enumerate(actionable, start=1):
-                data = snap_buf.read(upload_sizes[item.path])
-                elapsed = time.monotonic() - started
-                rate = formatting.format_throughput(bytes_done, elapsed) if bytes_done else "-"
-                eta = formatting.format_eta(bytes_done, total_bytes, elapsed) if bytes_done else "ETA --:--"
-                reporters.progress(
-                    idx,
-                    total,
-                    f"Syncing {item.path} ({formatting.human_bytes(len(data))}, {rate}, {eta})",
-                )
-                _write_remote_file(
-                    repo_id,
-                    item.path,
-                    data,
-                    token,
-                    f"sync real file {item.path}",
-                    authorized_remote_sha=item.remote_sha if item.action == "update" else None,
-                    branch=branch,
-                )
-                bytes_done += len(data)
-                reporters.line(f"UPLOADED\t{item.path}\t{len(data)} bytes")
-                uploaded_pairs.append((local_map[item.path], item.path))
-                del data
-
-    if args.verify and uploaded_pairs:
-        extensions = snapshot.upload_extensions(uploaded_pairs, None)
-        failures = inspector.verify_files(
-            repo_id,
-            uploaded_pairs,
-            token,
-            expected_sizes=upload_sizes,
-            expected_shas=upload_shas,
-            branch=branch,
-            workers=workers,
-        )
-        lfs_ok = (
-            lfs.verify_lfs_rules(repo_id, token, extensions)
-            if branch == config.DEFAULT_BRANCH
-            else lfs.verify_lfs_rules(repo_id, token, extensions, branch=branch)
-        )
-        if not lfs_ok:
-            failures += 1
-        if failures:
-            die(f"Verification failed for {failures} check(s).", error=VerificationError)
-
-    if args.receipt:
-        statuses = {
-            item.path: ("uploaded" if item.action in ("add", "update") else item.action)
-            for item in plan.items
-            if item.action != "remote_only"
-        }
-        payload = receipt.build_receipt(
-            files,
-            repo_id=repo_id,
-            branch=branch,
-            tool_version=__version__,
-            statuses=statuses,
-            workers=workers,
-            precomputed=sync_digests,
-        )
-        resolved_receipt, receipt_digest = receipt.write_receipt(
-            Path(args.receipt), payload, force=True
-        )
+    result = engine.execute_sync_apply(
+        plan=plan,
+        files=files,
+        repo_id=repo_id,
+        token=token,
+        branch=branch,
+        workers=workers,
+        upload_workers=upload_workers,
+        verify_after=args.verify,
+        receipt_path=Path(args.receipt) if args.receipt else None,
+        extensions=None,
+        write_fn=_write_remote_file,
+        cli_output=True,
+    )
+    if result.receipt_info is not None:
+        resolved_receipt, receipt_digest = result.receipt_info
         reporters.line(f"RECEIPT\t{resolved_receipt}")
         reporters.line(f"RECEIPT_SHA256\t{receipt_digest}")
 

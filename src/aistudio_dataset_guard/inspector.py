@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from . import client, config, formatting, lfs, models, paths, security, snapshot
+from . import client, config, formatting, lfs, models, paths, receipt, security, snapshot
 from .exceptions import UsageError, die
 
 TEXT_EXTENSIONS = frozenset({".jsonl", ".json", ".csv", ".tsv", ".txt", ".md"})
@@ -460,6 +460,24 @@ def generate_dataset_card(
 
 
 SKIP_UNCHANGED_MARKER = "__SKIP_UNCHANGED__"
+BATCH_TREE_INDEX_THRESHOLD = 8
+
+
+def precompute_local_digests(
+    files: list[tuple[Path, str]], *, workers: int = 1
+) -> dict[str, tuple[int, str, str]]:
+    """Hash each bound file once, optionally in parallel."""
+
+    def _hash_one(item: tuple[Path, str]) -> tuple[str, tuple[int, str, str]]:
+        local_path, repo_path = item
+        return repo_path, receipt.dual_hash_file(local_path)
+
+    if workers > 1 and len(files) > 1:
+        with ThreadPoolExecutor(max_workers=min(workers, len(files))) as pool:
+            hashed = list(pool.map(_hash_one, files))
+    else:
+        hashed = [_hash_one(item) for item in files]
+    return dict(hashed)
 
 
 def _fetch_remote_contents(repo_id: str, repo_path: str, token: str, branch: str) -> Any:
@@ -478,6 +496,9 @@ def preflight_upload_targets(
     branch: str = config.DEFAULT_BRANCH,
     workers: int = 1,
     skip_unchanged: bool = False,
+    precomputed_blob_shas: dict[str, str] | None = None,
+    remote_tree_index: dict[str, dict[str, Any]] | None = None,
+    probe_tree_index: bool = True,
 ) -> dict[str, str | None]:
     """Preflight upload targets with optional concurrency, custom branch, and skip-unchanged."""
 
@@ -499,7 +520,15 @@ def preflight_upload_targets(
             )
         normalized_items.append((local_path, repo_path))
 
-    if workers > 1 and len(normalized_items) > 1:
+    tree_index = remote_tree_index
+    if probe_tree_index and tree_index is None and len(normalized_items) >= BATCH_TREE_INDEX_THRESHOLD:
+        tree_index = client.list_repo_tree_index(repo_id, token, branch=branch)
+    if tree_index is not None:
+        remotes: list[Any] = []
+        for _local_path, repo_path in normalized_items:
+            entry = tree_index.get(repo_path)
+            remotes.append([entry] if entry is not None and entry.get("type") == "dir" else entry)
+    elif workers > 1 and len(normalized_items) > 1:
         max_workers = min(workers, len(normalized_items))
         with ThreadPoolExecutor(max_workers=max_workers) as pool:
             remotes = list(
@@ -535,7 +564,11 @@ def preflight_upload_targets(
             die(f"Remote upload target has no stable SHA: {repo_path}", error=RemoteError)
 
         if skip_unchanged:
-            local_sha = client.git_blob_sha_file(local_path)
+            local_sha = (
+                precomputed_blob_shas.get(repo_path)
+                if precomputed_blob_shas is not None and repo_path in precomputed_blob_shas
+                else client.git_blob_sha_file(local_path)
+            )
             if current_sha == local_sha:
                 authorized[repo_path] = SKIP_UNCHANGED_MARKER
                 reporters.line(f"SKIPPED_UNCHANGED\t{repo_path}\tsha={current_sha}")
@@ -564,11 +597,31 @@ def resolve_resumed_skips(
     *,
     branch: str = config.DEFAULT_BRANCH,
     workers: int = 1,
+    remote_tree_index: dict[str, dict[str, Any]] | None = None,
+    probe_tree_index: bool = True,
 ) -> set[str]:
     """Verify locally completed resume candidates against remote blobs; skip only verified matches."""
 
     if not candidates:
         return set()
+
+    tree_index = remote_tree_index
+    if probe_tree_index and tree_index is None and len(candidates) >= BATCH_TREE_INDEX_THRESHOLD:
+        tree_index = client.list_repo_tree_index(repo_id, token, branch=branch)
+    if tree_index is not None:
+        verified_from_tree: set[str] = set()
+        for local_path, repo_path, expected_blob_sha in candidates:
+            entry = tree_index.get(repo_path)
+            if entry is None or entry.get("type") == "dir":
+                continue
+            local_head = snapshot.read_bound_prefix(local_path, 1024)
+            if (
+                entry.get("sha") == expected_blob_sha
+                and entry.get("is_lfs") is not True
+                and not lfs.is_lfs_pointer(local_head.decode("utf-8", errors="replace"))
+            ):
+                verified_from_tree.add(repo_path)
+        return verified_from_tree
 
     if workers > 1 and len(candidates) > 1:
         max_workers = min(workers, len(candidates))
@@ -610,10 +663,57 @@ def verify_files(
     branch: str = config.DEFAULT_BRANCH,
     workers: int = 1,
     failed_paths: list[str] | None = None,
+    use_tree_index: bool = False,
 ) -> int:
     """Verify multiple files (concurrently when workers > 1) and return failure count."""
 
     from . import reporters, verifier
+
+    if (
+        use_tree_index
+        and len(files) >= BATCH_TREE_INDEX_THRESHOLD
+        and expected_shas is not None
+        and all(repo_path in expected_shas for _local_path, repo_path in files)
+        and getattr(verifier.verify_file, "__module__", "")
+        == "aistudio_dataset_guard.verifier"
+    ):
+        tree_index = client.list_repo_tree_index(repo_id, token, branch=branch)
+        if tree_index is not None:
+            remaining: list[tuple[Path, str]] = []
+            failures = 0
+            for local_path, repo_path in files:
+                expected_size = expected_sizes.get(repo_path) if expected_sizes else None
+                local_size = local_path.stat().st_size if expected_size is None else expected_size
+                expected_tree_sha = expected_shas[repo_path]
+                entry = tree_index.get(repo_path)
+                remote_size = entry.get("size") if entry is not None else None
+                is_lfs = entry.get("is_lfs") if entry is not None else None
+                if (
+                    entry is not None
+                    and entry.get("type") != "dir"
+                    and entry.get("sha") == expected_tree_sha
+                    and remote_size is not None
+                    and remote_size == local_size
+                    and is_lfs is not True
+                ):
+                    reporters.line(
+                        f"OK\t{repo_path}\tlocal={local_size}\tremote={remote_size}"
+                        f"\tis_lfs={is_lfs}\tpointer=False\tsha_match=True"
+                    )
+                else:
+                    remaining.append((local_path, repo_path))
+            if remaining:
+                failures += verify_files(
+                    repo_id,
+                    remaining,
+                    token,
+                    expected_sizes=expected_sizes,
+                    expected_shas=expected_shas,
+                    branch=branch,
+                    workers=workers,
+                    failed_paths=failed_paths,
+                )
+            return failures
 
     if (workers <= 1 or len(files) <= 1) and branch == config.DEFAULT_BRANCH:
         failures = 0
