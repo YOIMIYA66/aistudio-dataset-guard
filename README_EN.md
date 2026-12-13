@@ -87,7 +87,7 @@ Add to your dataset repository's `.pre-commit-config.yaml`:
 ```yaml
 repos:
   - repo: https://github.com/YOIMIYA66/aistudio-dataset-guard
-    rev: v1.4.0
+    rev: v1.4.1
     hooks:
       - id: aistudio-guard-check
 ```

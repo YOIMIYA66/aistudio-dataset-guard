@@ -2,6 +2,20 @@
 
 > 本仓库所有版本更新日志与 GitHub Release 说明统一使用**简体中文**编写，并由 `.github/workflows/publish.yml` 与 CI 测试强制校验。
 
+## 1.4.1
+
+发布自动化与 GitHub Marketplace 上架就绪补丁版本：为官方复合 GitHub Action 补齐 Marketplace 元数据，升级全自动 PyPI + 简体中文 GitHub Release + 浮动 `v1` 主版本标签工作流，并建立全仓库简体中文发布说明的 CI/发版双门禁。
+
+### 新增
+
+- 为 `action.yml` 新增 `author` 与 GitHub Marketplace `branding`（`icon: shield`、`color: blue`），支持一键上架 GitHub Marketplace。
+- 升级 `.github/workflows/publish.yml`：推入 `v*` 标签时自动校验 `pyproject.toml`/`__init__.py` 版本号一致及 `CHANGELOG.md` 简体中文规范，PyPI 发布成功后自动提取中文条目创建/更新 GitHub Release（附带 `dist/*` 构建产物）并同步浮动主版本标签 `v1`。
+- 新增仓库级规范文件 `AGENTS.md` 与 PR 级 CI 测试门禁（`tests/test_wave26_v140_github_action.py`），永久固定 `CHANGELOG.md` 与 GitHub Release 的简体中文格式并防止模板注入。
+
+### 变更
+
+- 将 `CHANGELOG.md`（`1.0.0rc1` 至 `1.4.0`）与全部历史 GitHub Releases 统一为简体中文格式，确保单事实源与自动发版产物语言完全一致。
+
 ## 1.4.0
 
 面向现代 LLM / 多模态数据集与 GitHub CI 生态的功能扩展版本：新增可选 `[parquet]` 扩展（`pyarrow`）、零依赖 SFT Schema 与多模态媒体引用完整性校验，以及官方复合 GitHub Action（支持 SARIF 代码扫描与可复用 PR 审计/变更评论）。保持零额外核心运行时依赖（仅依赖 `requests`），通过 `mypy --strict`（30 个模块）、`ruff` 与 389 项跨平台离线测试验证。
