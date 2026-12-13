@@ -667,6 +667,7 @@ def _run_legacy(args: argparse.Namespace) -> None:
 
     failures = 0
     if args.verify:
+        failed_verify_paths: list[str] = []
         failures += inspector.verify_files(
             args.repo_id,
             active_files,
@@ -674,7 +675,13 @@ def _run_legacy(args: argparse.Namespace) -> None:
             expected_sizes=upload_sizes,
             branch=branch,
             workers=workers,
+            failed_paths=failed_verify_paths,
         )
+        if failed_verify_paths and upload_state is not None and resolved_state_path is not None:
+            for bad_path in failed_verify_paths:
+                upload_state["completed"].pop(bad_path, None)
+                upload_state["failed"][bad_path] = "post-upload verification failed"
+            receipt.save_upload_state(resolved_state_path, upload_state)
         verify_lfs_ok = (
             lfs.verify_lfs_rules(args.repo_id, token, extensions)
             if branch == config.DEFAULT_BRANCH
@@ -1128,6 +1135,11 @@ def _cmd_sync(rest: list[str]) -> None:
 
     local_map = {repo_path: local_path for local_path, repo_path in files}
     actionable = [item for item in plan.items if item.action in ("add", "update")]
+    has_remote_gitattributes = any(item.path == ".gitattributes" for item in plan.items)
+    if actionable and has_remote_gitattributes:
+        sync_pairs = [(local_map[item.path], item.path) for item in actionable]
+        sync_exts = snapshot.upload_extensions(sync_pairs, proj.extensions)
+        lfs.assert_no_blocking_lfs_rules(repo_id, token, sync_exts, branch=branch)
     uploaded_pairs: list[tuple[Path, str]] = []
     upload_sizes: dict[str, int] = {}
     upload_offsets: dict[str, int] = {}
@@ -1520,7 +1532,7 @@ def _cmd_doctor(rest: list[str]) -> None:
         response = client.requests.get(client.GIT_BASE_URL, timeout=10)
     except Exception as exc:  # noqa: BLE001 - doctor reports any transport failure
         die(f"Cannot reach {client.GIT_BASE_URL}: {exc}", error=RemoteError)
-    reporters.line(f"DOCTOR\tendpoint\tHTTP {response.status_code}")
+    reporters.line(f"DOCTOR\tendpoint\treachable (HTTP {response.status_code})")
     if response.status_code >= 500:
         die(
             f"Endpoint {client.GIT_BASE_URL} returned server error HTTP {response.status_code}.",

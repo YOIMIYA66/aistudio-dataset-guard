@@ -565,6 +565,7 @@ def verify_files(
     expected_sizes: dict[str, int] | None = None,
     branch: str = config.DEFAULT_BRANCH,
     workers: int = 1,
+    failed_paths: list[str] | None = None,
 ) -> int:
     """Verify multiple files (concurrently when workers > 1) and return failure count."""
 
@@ -578,6 +579,8 @@ def verify_files(
                 repo_id, local_path, repo_path, token, expected_size=expected_size
             ):
                 failures += 1
+                if failed_paths is not None:
+                    failed_paths.append(repo_path)
         return failures
 
     if workers > 1 and len(files) > 1:
@@ -598,6 +601,8 @@ def verify_files(
         if not isinstance(info, dict):
             reporters.line(f"BAD\t{repo_path}\tmissing")
             failures += 1
+            if failed_paths is not None:
+                failed_paths.append(repo_path)
             continue
         remote_size = info.get("size")
         local_size = local_path.stat().st_size if expected_size is None else expected_size
@@ -610,4 +615,6 @@ def verify_files(
         )
         if not ok:
             failures += 1
+            if failed_paths is not None:
+                failed_paths.append(repo_path)
     return failures

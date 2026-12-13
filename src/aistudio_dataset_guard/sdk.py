@@ -227,6 +227,11 @@ class GuardClient:
 
         local_map = {repo_path: local_path for local_path, repo_path in files}
         actionable = [item for item in plan.items if item.action in ("add", "update")]
+        has_remote_gitattributes = any(item.path == ".gitattributes" for item in plan.items)
+        if actionable and has_remote_gitattributes:
+            sync_pairs = [(local_map[item.path], item.path) for item in actionable]
+            sync_exts = snapshot.upload_extensions(sync_pairs, None)
+            lfs.assert_no_blocking_lfs_rules(self.repo_id, token, sync_exts, branch=self.branch)
         uploaded_pairs: list[tuple[Path, str]] = []
         sizes: dict[str, int] = {}
         with tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024) as snap_buf:
@@ -470,6 +475,7 @@ class GuardClient:
 
         if verify_after and to_upload:
             exts = snapshot.upload_extensions(to_upload, None)
+            failed_verify_paths: list[str] = []
             failures = inspector.verify_files(
                 self.repo_id,
                 to_upload,
@@ -477,7 +483,13 @@ class GuardClient:
                 expected_sizes=sizes,
                 branch=self.branch,
                 workers=self.workers,
+                failed_paths=failed_verify_paths,
             )
+            if failed_verify_paths and upload_state is not None and resolved_state_path is not None:
+                for bad_path in failed_verify_paths:
+                    upload_state["completed"].pop(bad_path, None)
+                    upload_state["failed"][bad_path] = "post-upload verification failed"
+                receipt.save_upload_state(resolved_state_path, upload_state)
             if not lfs.verify_lfs_rules(self.repo_id, token, exts, branch=self.branch):
                 failures += 1
             if failures:

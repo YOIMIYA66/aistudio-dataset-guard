@@ -229,6 +229,31 @@ def _restore_gitattributes(
         )
 
 
+def assert_no_blocking_lfs_rules(
+    repo_id: str,
+    token: str,
+    extensions: set[str],
+    *,
+    branch: str = config.DEFAULT_BRANCH,
+) -> None:
+    """Fail preflight before remote writes if .gitattributes keeps LFS rules for ``extensions``."""
+
+    if not extensions:
+        return
+    info = _get_gitattributes(repo_id, token, branch)
+    text = client.decode_inline_content(info if isinstance(info, dict) else None)
+    blocking = [
+        line.strip() for line in text.splitlines() if line_matches_lfs_extensions(line, extensions)
+    ]
+    if blocking:
+        die(
+            "Remote .gitattributes keeps LFS rules matching sync targets ("
+            + "; ".join(blocking)
+            + "). Remove them with `aistudio-guard upload --remove-lfs-rules` before syncing.",
+            error=PreflightError,
+        )
+
+
 def verify_lfs_rules(
     repo_id: str,
     token: str,

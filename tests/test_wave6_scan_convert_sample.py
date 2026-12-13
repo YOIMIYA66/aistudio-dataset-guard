@@ -2,22 +2,29 @@
 
 from __future__ import annotations
 
+import base64
 import csv
 import json
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
 from aistudio_dataset_guard import (
     GuardClient,
     cli,
+    client,
+    config,
     inspector,
+    lifecycle,
     profiler,
+    receipt,
     sanitizer,
     security,
+    snapshot,
     transform,
 )
-from aistudio_dataset_guard.exceptions import PreflightError, UsageError
+from aistudio_dataset_guard.exceptions import PreflightError, UsageError, VerificationError
 
 
 def test_scan_detects_secrets_and_pii_and_redacts_in_place(
@@ -281,3 +288,107 @@ def test_pipeline_html_creates_missing_parent_directories(
     assert "PIPELINE_OK" in capsys.readouterr().out
     assert report.is_file()
     assert "READY FOR UPLOAD" in report.read_text(encoding="utf-8")
+
+
+def test_default_lfs_extensions_include_txt_and_tsv() -> None:
+    files = [
+        (Path("notes.txt"), "data/notes.txt"),
+        (Path("table.tsv"), "data/table.tsv"),
+        (Path("README.md"), "README.md"),
+    ]
+    assert snapshot.upload_extensions(files, None) == {".txt", ".tsv"}
+
+
+def test_sync_apply_blocks_on_matching_gitattributes_lfs_rules(tmp_path: Path) -> None:
+    ds = tmp_path / "ds"
+    ds.mkdir()
+    (ds / "notes.txt").write_bytes(b"hello\n")
+
+    remote_entries = [{"path": ".gitattributes", "sha": "ga-sha"}]
+    ga_b64 = base64.b64encode(b"*.txt filter=lfs diff=lfs merge=lfs -text\n").decode("ascii")
+
+    with (
+        patch.object(config, "token_from_env", return_value="tok"),
+        patch.object(client, "list_repo_file_entries", return_value=remote_entries),
+        patch.object(client, "get_contents", return_value={"sha": "ga-sha", "content": ga_b64}),
+        patch.object(client, "write_file") as write_file,
+        pytest.raises(SystemExit) as exc_info,
+    ):
+        cli.main(["sync", str(ds), "--repo-id", "Owner/repo", "--apply"])
+    assert exc_info.value.code == PreflightError.exit_code
+    write_file.assert_not_called()
+
+
+def test_upload_verify_failure_evicts_bad_file_from_resume_state(tmp_path: Path) -> None:
+    ds = tmp_path / "ds"
+    ds.mkdir()
+    target = ds / "notes.txt"
+    target.write_bytes(b"real content\n")
+    state_file = tmp_path / "state.json"
+
+    ga_empty = {"sha": "ga-sha", "content": base64.b64encode(b"").decode("ascii")}
+    pointer_body = b"version https://git-lfs.github.com/spec/v1\noid sha256:abc\nsize 13\n"
+    bad_remote = {
+        "sha": "ptr-sha",
+        "size": 13,
+        "is_lfs": True,
+        "content": base64.b64encode(pointer_body).decode("ascii"),
+    }
+
+    def fake_get_contents(_repo: str, path: str, _tok: str, **_kw: object) -> object:
+        if path == ".gitattributes":
+            return ga_empty
+        if write_file.called:
+            return bad_remote
+        return None
+
+    with (
+        patch.object(config, "token_from_env", return_value="tok"),
+        patch.object(client, "get_contents", side_effect=fake_get_contents),
+        patch.object(client, "write_file") as write_file,
+        pytest.raises(SystemExit) as exc_info,
+    ):
+        cli.main(
+            [
+                "upload",
+                str(ds),
+                "--repo-id",
+                "Owner/repo",
+                "--state-file",
+                str(state_file),
+                "--verify",
+            ]
+        )
+    assert exc_info.value.code == VerificationError.exit_code
+    state = receipt.load_upload_state(state_file, repo_id="Owner/repo", branch="master")
+    assert "notes.txt" not in state["completed"]
+    assert "notes.txt" in state["failed"]
+
+
+def test_pull_leaves_no_partial_files_when_sibling_is_lfs_pointer(tmp_path: Path) -> None:
+    dest = tmp_path / "pulled"
+    good_bytes = b'{"ok":true}\n'
+    good_sha = client.git_blob_sha(good_bytes)
+    remote_entries = [
+        {"path": "good.jsonl", "sha": good_sha},
+        {"path": "bad.txt", "sha": "bad-sha"},
+    ]
+
+    def fake_get_contents(_repo: str, path: str, _tok: str, **_kw: object) -> object:
+        if path == "good.jsonl":
+            return {
+                "sha": good_sha,
+                "is_lfs": False,
+                "content": base64.b64encode(good_bytes).decode("ascii"),
+            }
+        return {"sha": "bad-sha", "is_lfs": True, "content": ""}
+
+    with (
+        patch.object(client, "list_repo_file_entries", return_value=remote_entries),
+        patch.object(client, "get_contents", side_effect=fake_get_contents),
+        pytest.raises(VerificationError, match="Git LFS pointer"),
+    ):
+        lifecycle.pull_dataset("Owner/repo", "tok", dest, workers=2)
+
+    assert not (dest / "good.jsonl").exists()
+    assert not list(dest.rglob("*.tmp"))
