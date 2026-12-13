@@ -14,7 +14,7 @@ from aistudio_dataset_guard import __version__, cli, lfs, models, receipt, sarif
 def test_single_source_version_consistency(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert __version__ == "1.0.0rc1"
+    assert __version__ == "1.0.0rc2"
     pyproj = Path(__file__).resolve().parents[1] / "pyproject.toml"
     match = re.search(r'^version\s*=\s*"([^"]+)"', pyproj.read_text(encoding="utf-8"), re.MULTILINE)
     assert match is not None
@@ -35,6 +35,10 @@ def test_single_source_version_consistency(
         [models.HealthFinding(path="train.jsonl", severity="warning", code="test", message="hi")]
     )
     assert sarif_doc["runs"][0]["tool"]["driver"]["version"] == __version__
+    assert (
+        sarif_doc["runs"][0]["tool"]["driver"]["informationUri"]
+        == "https://github.com/YOIMIYA66/aistudio-dataset-guard"
+    )
 
 
 def test_lfs_rule_matching_handles_quoted_and_space_patterns() -> None:
