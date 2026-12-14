@@ -2,7 +2,7 @@
 
 ## Module Map (`src/aistudio_dataset_guard/`)
 
-33 modules across five layers:
+34 modules across five layers:
 
 | Layer | Modules | Responsibility |
 | --- | --- | --- |
@@ -10,7 +10,7 @@
 | **SDK & Engine** | `sdk.py`, `engine.py` | High-level `GuardClient` programmatic API with TOCTOU snapshot isolation and concurrent operations; unified snapshot-bound upload & sync execution engine with 16 MiB bounded-memory pre-staging + prefix-verified on-demand streaming and structured `telemetry` |
 | **Transport** | `client.py`, `config.py`, `paths.py` | Pooled `requests.Session` (`pool_maxsize=32`), adaptive retry with `Retry-After` and idempotent SHA-1 recovery, strict forward-slash path normalization, remote directory-tree index (`list_repo_tree_index`), AIMD `AdaptiveConcurrencyController` with a 64 MiB in-flight byte budget, throttle telemetry, and shared `_RateLimitGate` |
 | **Safety & Integrity** | `snapshot.py`, `manifest.py`, `lfs.py`, `verifier.py`, `cleanup.py`, `receipt.py` | Single-`lstat` symlink/reparse & `os.scandir` snapshot binding, two-phase SHA-256 manifests, `.gitattributes` LFS-rule guard, post-upload verification, `dataset.lock.json`, resumable state files, persistent SQLite WAL upload state session (`open_upload_state_writer`), and global verifiable SQLite digest cache (`--cache-file` / `LocalDigestCache`) |
-| **Data Prep & Audit** | `inspector.py`, `validators.py`, `leakage.py`, `archives.py`, `regression.py`, `parquet_io.py`, `security.py`, `sanitizer.py`, `profiler.py`, `transform.py`, `pipeline.py`, `sarif.py`, `lifecycle.py`, `ignore.py` | Deep health checks, SFT/DPO/OpenAI-Tools schema presets & multimodal reference/header validation, cross-split leakage detection, streaming `.jsonl.gz` & WebDataset archive inspection, incremental audit baseline regression diffing, optional `pyarrow` streaming Parquet inspect/profile/scan/convert, secret/PII scan & redaction, streaming BOM/CRLF/dedupe fixes, sharding, streaming format conversion & deterministic sampling, JSONL corpus filtering, single-pass 0–100 readiness audit (HTML/SARIF), declarative pipeline, incremental `pull`/`diff`, Policy-as-Code `.aistudio-guard.toml` |
+| **Data Prep & Audit** | `inspector.py`, `validators.py`, `leakage.py`, `quality.py`, `archives.py`, `regression.py`, `parquet_io.py`, `security.py`, `sanitizer.py`, `profiler.py`, `transform.py`, `pipeline.py`, `sarif.py`, `lifecycle.py`, `ignore.py` | Deep health checks, SFT/DPO/OpenAI-Tools schema presets & multimodal reference/header validation, cross-split exact/SimHash near-duplicate leakage & benchmark contamination detection with SQLite spill-to-disk, streaming quality degradation probes, BiDi/zero-width poisoning & secret/PII scan/redaction, streaming `.jsonl.gz` & WebDataset archive inspection, incremental audit baseline regression diffing, optional `pyarrow` streaming Parquet inspect/profile/scan/convert, streaming `.jsonl.gz`/text BOM/CRLF/dedupe fixes, sharding, conversion & sampling, JSONL corpus filtering, single-pass 0–100 readiness audit (HTML/SARIF), declarative pipeline, incremental `pull`/`diff`, Policy-as-Code `.aistudio-guard.toml` |
 
 ## Deterministic Exit Code Contract
 
@@ -31,7 +31,7 @@ When `--json` is supplied, stdout emits **exactly one** JSON object; progress an
 ```json
 {
   "tool": "aistudio-dataset-guard",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "status": "ok",
   "code": 0,
   "category": null,

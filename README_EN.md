@@ -18,11 +18,11 @@
 
 Zero extra runtime dependencies beyond `requests`, 100% backwards-compatible with the legacy single-script interface and tab-separated output protocol, and strictly typed (`mypy --strict`, PEP 561 `py.typed`).
 
-## What's New in v1.5.0
+## What's New in v1.6.0
 
-- **Zero-dependency cross-split leakage detection (`--check-leakage`)**: streams `train`/`val`/`test` splits across `.jsonl`, `.jsonl.gz`, `.json`, `.csv`, `.tsv`, and optional `.parquet` to catch exact and normalized overlap (`train_test` errors, `train_val`/`val_test` warnings) with redacted sample previews.
-- **Compressed & WebDataset archive inspection (`.jsonl.gz`, `.tar`, `.tar.gz`, `.tgz`)**: pure-stdlib streaming inspection, profiling (`webdatasetSamples`), and secret/PII scanning with 512 MiB decompression-bomb caps, 100k member caps, path-traversal/symlink/device blocking, LFS-pointer checks, and 11-format media magic-byte validation.
-- **DPO & OpenAI Tools schemas + CI quality regression gate**: validate `dpo` preference pairs and `openai-tools` function-calling traces (`--schema`), and gate PRs against a baseline audit JSON (`--baseline-report` / `--max-score-drop`) across CLI, `GuardClient`, and the official GitHub Marketplace Action ([docs/github-action.md](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/docs/github-action.md)).
+- **Near-duplicate leakage, benchmark contamination & SQLite spill-to-disk (`--near-leakage`, `--benchmark`)**: zero-dependency 64-bit SimHash + banded LSH catches paraphrased/template-tweaked overlaps across English and CJK splits, blocks benchmark contamination (`benchmark_contamination`), and automatically spills large indexes to temporary SQLite storage to cap memory usage.
+- **Invisible text poisoning & streaming quality probes (`--check-quality`)**: detects and atomically strips Unicode BiDi Trojan Source overrides (`poison_bidi_override`) and zero-width injections (`poison_zero_width`) in `scan --redact --apply`, plus streaming probes for extreme-length OOM outliers, empty responses, boilerplate refusal drift, DPO length bias, and prompt collapse.
+- **Full `.jsonl.gz` data-prep pipeline parity**: `convert`, `sample`, `filter`, `split`, and `fix` now stream-read and atomically write `.jsonl.gz` with TOCTOU binding, 512 MiB decompression-bomb caps, and deterministic `mtime=0` headers across CLI, `GuardClient`, and the official GitHub Marketplace Action ([docs/github-action.md](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/docs/github-action.md)).
 
 ## Installation
 
@@ -95,7 +95,7 @@ Add to your dataset repository's `.pre-commit-config.yaml`:
 ```yaml
 repos:
   - repo: https://github.com/YOIMIYA66/aistudio-dataset-guard
-    rev: v1.5.0
+    rev: v1.6.0
     hooks:
       - id: aistudio-guard-check
 ```

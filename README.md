@@ -222,13 +222,13 @@ aistudio-guard completion bash   # 也支持 zsh / powershell
 | 分层 | 核心模块（`src/aistudio_dataset_guard/`） | 职责边界 |
 | :--- | :--- | :--- |
 | **CLI & SDK 入口** | `cli.py`, `sdk.py`, `engine.py`, `formatting.py`, `reporters.py`, `models.py` | 22 个子命令、`GuardClient` 编程接口、CLI 与 SDK 共用的统一快照绑定上传/同步执行引擎、单文档 `--json` 契约与 Token 脱敏 |
-| **离线准备与审计** | `pipeline.py`, `security.py`, `inspector.py`, `validators.py`, `leakage.py`, `archives.py`, `regression.py`, `parquet_io.py`, `sanitizer.py`, `transform.py`, `profiler.py`, `sarif.py`, `ignore.py` | 0–100 就绪度评分、跨切分泄露检测、`.jsonl.gz`/WebDataset 归档流式体检、SFT/DPO/Tools Schema 与多模态校验、基线回归门禁、可选 Parquet 流式处理、HTML/SARIF 报告与隐私扫描脱敏 |
+| **离线准备与审计** | `pipeline.py`, `security.py`, `inspector.py`, `validators.py`, `leakage.py`, `quality.py`, `archives.py`, `regression.py`, `parquet_io.py`, `sanitizer.py`, `transform.py`, `profiler.py`, `sarif.py`, `ignore.py` | 0–100 就绪度评分、跨切分精确/SimHash 近似泄露与评测集污染检测、BiDi/零宽隐形投毒拦截与语料退化探针、`.jsonl.gz`/WebDataset 流式体检与清洗闭环、SFT/DPO/Tools Schema 与多模态校验、基线回归门禁、可选 Parquet 流式处理与 HTML/SARIF 报告 |
 | **写前安全守卫** | `lfs.py`, `snapshot.py`, `manifest.py`, `cleanup.py` | 本地/远端 LFS 拦截、TOCTOU 源文件身份绑定、SHA-256 两阶段授权 Manifest |
 | **校验与复现引擎** | `verifier.py`, `receipt.py`, `lifecycle.py` | 上传后严格 Git blob SHA 核验、快照绑定回执、长连接 SQLite WAL 状态库与 5 字段本地摘要缓存、原子 `pull` 与 `diff` |
 | **弹性传输层** | `client.py`, `config.py`, `paths.py`, `exceptions.py` | HTTP 连接池、远端目录树 $O(D)$ 批量索引、AIMD 自适应并发与在途字节流控、共享 `_RateLimitGate` 429 门控、幂等 SHA-1 写入恢复与确定性退出码 |
 
 > [!TIP]
-> **v1.5.0 亮点**：零依赖 train/val/test 跨切分数据泄露检测（`--check-leakage`）、`.jsonl.gz` 与 WebDataset `.tar`/`.tar.gz` 流式体检（内置 512 MiB 解压炸弹/路径穿越/LFS 指针/11 类媒体魔数头防护）、`dpo` 与 `openai-tools` Schema 校验、增量审计基线回归门禁（`--baseline-report` / `--max-score-drop`），叠加 v1.4.x 的可选 `[parquet]` 扩展、多模态 `--check-media` 与官方 GitHub Marketplace Action（详见 [docs/github-action.md](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/docs/github-action.md)）。
+> **v1.6.0 亮点**：零依赖 64-bit SimHash + LSH 近似泄露检测（`--near-leakage`）、本地评测集污染拦截（`--benchmark`）与超阈值临时 SQLite 内存封顶；BiDi Trojan Source / 零宽字符隐形投毒拦截与原子清理；流式语料质量退化探针（`--check-quality`：超长 OOM、空回答、拒答漂移、DPO 长度偏置、提示词坍塌）；以及 `convert`/`sample`/`filter`/`split`/`fix` 全链路 `.jsonl.gz` 读写闭环，叠加官方 GitHub Marketplace Action 一键接入（详见 [docs/github-action.md](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/docs/github-action.md)）。
 
 完整模块契约与 `--json` Schema 请参阅 [docs/architecture.md](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/docs/architecture.md)。
 
@@ -265,7 +265,7 @@ ignore = ["*.tmp", ".DS_Store", "__pycache__/"]
 ```yaml
 repos:
   - repo: https://github.com/YOIMIYA66/aistudio-dataset-guard
-    rev: v1.5.0
+    rev: v1.6.0
     hooks:
       - id: aistudio-guard-check
 ```
