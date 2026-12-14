@@ -900,14 +900,17 @@ def _resolve_media_local_path(
     for candidate in (root_candidate, parent_candidate):
         if candidate is not None and candidate in file_map:
             return file_map[candidate]
-    try:
-        # Collapse ``..`` lexically and keep the symlink itself so it can be rejected downstream.
-        candidate_path = Path(os.path.normpath(str(record_local_path.parent / ref)))
-    except (OSError, ValueError):
-        return None
-    if not _is_within_root(root, candidate_path):
-        return None
-    return candidate_path
+    for base in (root, record_local_path.parent):
+        try:
+            # Collapse ``..`` lexically and keep the symlink itself so it can be rejected downstream.
+            candidate_path = Path(os.path.normpath(str(base / ref)))
+        except (OSError, ValueError):
+            continue
+        if not _is_within_root(root, candidate_path):
+            continue
+        if candidate_path.is_symlink() or candidate_path.exists():
+            return candidate_path
+    return None
 
 
 def _record_media_hashes(
