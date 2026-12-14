@@ -450,3 +450,21 @@ def test_benchmark_resolves_same_relative_media_path_in_its_own_root(
     expected = "contaminated" if same_bytes else "clean"
     assert report["leakage"]["benchmark"]["status"] == expected
     assert report["ready"] is not same_bytes
+
+
+@pytest.mark.parametrize("bench_ref", ["images/x.gif", "../images/x.gif"])
+@pytest.mark.parametrize("same_bytes", [True, False])
+def test_nested_benchmark_annotation_resolves_root_and_parent_media(
+    tmp_path: Path, bench_ref: str, same_bytes: bool
+) -> None:
+    dataset = tmp_path / "data"
+    bench = tmp_path / "bench"
+    _write_bytes(dataset / "images/x.gif", GIF_RED)
+    _write_bytes(bench / "images/x.gif", GIF_RED if same_bytes else GIF_BLUE)
+    _write_jsonl(dataset / "train.jsonl", [_vqa("images/x.gif")])
+    _write_jsonl(bench / "annotations/eval.jsonl", [_vqa(bench_ref)])
+
+    report = GuardClient("Example/data").audit(dataset, check_media=True, benchmark=bench)
+    expected = "contaminated" if same_bytes else "clean"
+    assert report["leakage"]["benchmark"]["status"] == expected
+    assert report["ready"] is not same_bytes

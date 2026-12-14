@@ -4,26 +4,40 @@
 
 # AI Studio Dataset Guard
 
-[中文](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/README.md) | **English**
+**A lightweight, reliable CLI and Python SDK for validating, uploading, synchronizing, and verifying Baidu AI Studio datasets.**
 
-[![PyPI](https://img.shields.io/pypi/v/aistudio-dataset-guard?style=flat-square&color=0969da&label=PyPI)](https://pypi.org/project/aistudio-dataset-guard/)
-[![GitHub Marketplace](https://img.shields.io/badge/GitHub%20Marketplace-AI%20Studio%20Dataset%20Guard-2563eb?style=flat-square&logo=githubactions&logoColor=white)](https://github.com/marketplace/actions/ai-studio-dataset-guard)
-[![Codex Skill](https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/badges/codex-skill.svg)](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/SKILL.md)
-[![Baidu AI Studio](https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/badges/platform-baidu-ai-studio.svg)](#quick-start)
-[![Verified Real Files](https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/badges/guard-no-lfs-pointer-sha-256-manifest.svg)](#safety-guarantees)
+`CLI` · `Python SDK` · `GitHub Action` · Only `requests` required
+
+<p>
+  <a href="https://pypi.org/project/aistudio-dataset-guard/"><img src="https://img.shields.io/pypi/v/aistudio-dataset-guard?style=flat-square&color=0969da&label=PyPI" alt="PyPI" /></a>
+  <a href="https://github.com/marketplace/actions/ai-studio-dataset-guard"><img src="https://img.shields.io/badge/GitHub%20Marketplace-Action-2563eb?style=flat-square&logo=githubactions&logoColor=white" alt="GitHub Marketplace" /></a>
+  <a href="https://pypi.org/project/aistudio-dataset-guard/"><img src="https://img.shields.io/pypi/pyversions/aistudio-dataset-guard?style=flat-square&color=3776ab&label=Python" alt="Python" /></a>
+  <a href="https://github.com/YOIMIYA66/aistudio-dataset-guard/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/YOIMIYA66/aistudio-dataset-guard/ci.yml?branch=main&style=flat-square&label=CI" alt="CI" /></a>
+  <a href="https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-2ea44f?style=flat-square" alt="License" /></a>
+</p>
+
+<p>
+  <a href="https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/SKILL.md"><img src="https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/badges/codex-skill.svg" alt="Codex Skill" /></a>
+  <a href="#quick-start"><img src="https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/badges/platform-baidu-ai-studio.svg" alt="Baidu AI Studio" /></a>
+  <a href="#safety-guarantees"><img src="https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/badges/guard-no-lfs-pointer-sha-256-manifest.svg" alt="Verified Real Files" /></a>
+</p>
+
+[中文](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/README.md) · **English** · [Highlights](#highlights) · [Installation](#installation) · [Quick Start](#quick-start) · [Benchmarks](#live-ai-studio-benchmarks) · [Python SDK](#python-sdk) · [GitHub Action](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/docs/github-action.md)
 
 </div>
 
-**A lightweight, reliable CLI and Python SDK for validating, uploading, synchronizing, and verifying Baidu AI Studio datasets.**
+---
+
+## Highlights
 
 Zero runtime dependencies beyond `requests` (Python 3.9–3.13), strictly typed (`mypy --strict`, PEP 561 `py.typed`), and 100% backwards-compatible with the legacy single-script workflow.
 
-- **Correctness**: Run `check --deep` to validate JSONL and CSV files. Use `--verify` to check the size, LFS status, and Git blob SHA of uploaded files.
-- **Reliability**: TOCTOU local snapshot binding, SQLite WAL resume state, incremental delta sync, and SHA-256 manifest-authorized cleanup.
-- **Performance**: Streaming large-file handling, remote tree-index preflight batching, and concurrent verification/pull.
-- **Simplicity**: Unified CLI, typed Python SDK, and official [GitHub Marketplace Action](https://github.com/marketplace/actions/ai-studio-dataset-guard).
-
-## Guarded Release Workflow
+| Pillar | What it delivers |
+| :--- | :--- |
+| **Correctness** | Run `check --deep` to validate JSONL/CSV files and detect local LFS pointers; pass `--verify` to confirm uploaded file size, LFS status, and exact Git blob SHA |
+| **Reliability** | TOCTOU local snapshot binding, SQLite WAL resume state, incremental delta sync, and SHA-256 manifest-authorized cleanup |
+| **Performance** | Streaming large-file handling, remote tree-index preflight batching, and concurrent verification / atomic pull |
+| **Simplicity** | Unified CLI, typed Python SDK, and official [GitHub Marketplace Action](https://github.com/marketplace/actions/ai-studio-dataset-guard) |
 
 <p align="center">
   <picture>
@@ -32,6 +46,11 @@ Zero runtime dependencies beyond `requests` (Python 3.9–3.13), strictly typed 
     <img alt="AI Studio Dataset Guard guarded release workflow" src="https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/diagrams/guarded-upload-workflow-light.svg" width="100%" />
   </picture>
 </p>
+<p align="center">
+  <sub>Validate → preflight & TOCTOU snapshot transfer → post-upload verification & cryptographic lockfile (adapts to GitHub light / dark themes).</sub>
+</p>
+
+---
 
 ## Installation
 
@@ -48,9 +67,12 @@ Installs `aistudio-dataset-guard`, short alias `aistudio-guard`, and `python -m 
 export AISTUDIO_ACCESS_TOKEN="your_token_here"
 ```
 
+---
+
 ## Quick Start
 
-Replace `Owner/my-dataset` with your repository ID. Resolve check errors before uploading. Neither `upload` nor `sync --apply` runs `check --deep` automatically.
+> [!NOTE]
+> Replace `Owner/my-dataset` with your repository ID and resolve check errors before uploading. Neither `upload` nor `sync --apply` runs `check --deep` automatically.
 
 ```bash
 # 1. Initialize project defaults & run read-only preflight checks
@@ -75,6 +97,8 @@ aistudio-guard pull ./local_copy --repo-id Owner/my-dataset --workers 8
 
 Pass `--json` to any subcommand to emit exactly one machine-readable JSON document on `stdout` while routing diagnostics to `stderr` with mandatory token redaction.
 
+---
+
 ## Live AI Studio Benchmarks
 
 Measured against a live Baidu AI Studio dataset repository (Python 3.11 / Windows, default `--upload-workers 1` + `--workers 8`, SQLite WAL resume state & digest cache enabled; `pytest -m live` passed):
@@ -88,7 +112,10 @@ Measured against a live Baidu AI Studio dataset repository (Python 3.11 / Window
 | Larger-shard upload + `--verify` | 10 × 2 MiB (20 MiB) | **56.66 s** | 16 MiB pre-staging cap engaged automatically |
 | Concurrent atomic `pull --workers 8` | 10 × 2 MiB (20 MiB) | **11.60 s** | **1.72 MiB/s**, 10/10 LFS-checked & SHA-verified |
 
-> **Live tuning note**: AI Studio's Gitea Contents API serializes commits on a single branch; `--upload-workers 8` triggers server-side HTTP 500 branch-lock contention. Keep the default `--upload-workers 1` for writes and scale `--workers 8` for preflight, verification, remote lock checks, and `pull`.
+> [!NOTE]
+> AI Studio's Gitea Contents API serializes commits on a single branch; `--upload-workers 8` triggers server-side HTTP 500 branch-lock contention. Keep the default `--upload-workers 1` for writes and scale `--workers 8` for preflight, verification, remote lock checks, and `pull`.
+
+---
 
 ## Python SDK
 
@@ -112,6 +139,8 @@ guard.write_lock("./processed", "dataset.lock.json", force=True)
 drifts = guard.verify_remote_lock("dataset.lock.json")
 ```
 
+---
+
 ## `pre-commit` & GitHub Action
 
 ```yaml
@@ -124,14 +153,20 @@ repos:
 
 For automated PR audits, SARIF upload, and sticky PR comments, see [docs/github-action.md](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/docs/github-action.md).
 
+---
+
 ## Safety Guarantees
 
-1. **Preflight Checks**: Blocks local Git LFS pointers, `.gitattributes` accidents, and remote overwrite conflicts before any write.
-2. **TOCTOU Snapshot Binding**: Binds local file identities before remote preflight so files modified mid-run abort with exit code `30`.
-3. **Controlled `.gitattributes` Edits**: Requires preview + SHA-256 manifest authorization and rolls back automatically on write failure.
-4. **Post-Upload Verification**: Concurrently verifies remote byte sizes, `is_lfs=False`, non-pointer content, and exact Git blob SHA; evicts failed items from resume state.
-5. **Manifest-Authorized Cleanup**: `clean` never deletes remote files without a SHA-256-verified manifest and explicit `--apply`.
-6. **Deterministic Exit Codes**: `0` ok, `1` remote/IO error, `2` usage error, `10` preflight failure, `20` verification failure, `30` snapshot drift, `40` manifest authorization mismatch.
+| # | Guardrail | Behavior |
+| :-: | :--- | :--- |
+| 1 | **Preflight Checks** | Blocks local Git LFS pointers, `.gitattributes` accidents, and remote overwrite conflicts before any write |
+| 2 | **TOCTOU Snapshot Binding** | Binds local file identities before remote preflight so files modified mid-run abort with exit code `30` |
+| 3 | **Controlled `.gitattributes` Edits** | Requires preview + SHA-256 manifest authorization and rolls back automatically on write failure |
+| 4 | **Post-Upload Verification** | With `--verify`, concurrently verifies remote byte sizes, `is_lfs=False`, non-pointer content, and exact Git blob SHA; evicts failed items from resume state |
+| 5 | **Manifest-Authorized Cleanup** | `clean` never deletes remote files without a SHA-256-verified manifest and explicit `--apply` |
+| 6 | **Deterministic Exit Codes** | `0` ok, `1` remote/IO error, `2` usage error, `10` preflight failure, `20` verification failure, `30` snapshot drift, `40` manifest authorization mismatch |
+
+---
 
 ## More Reference
 
@@ -174,6 +209,10 @@ AISTUDIO_LIVE_TEST=1 AISTUDIO_ACCESS_TOKEN=... AISTUDIO_LIVE_REPO_ID=Owner/repo 
 
 </details>
 
-## License
+---
 
-MIT — see [LICENSE](LICENSE).
+## Maintenance Status & License
+
+This project is feature-complete and in **stable maintenance mode**. New subcommands and speculative analysis features are paused; bug reports and compatibility fixes are welcome via [GitHub Issues](https://github.com/YOIMIYA66/aistudio-dataset-guard/issues).
+
+Licensed under the [MIT License](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/LICENSE).
