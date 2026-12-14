@@ -441,7 +441,9 @@ def test_action_install_targets_are_valid_requirements(
 
 
 def test_action_package_version_description_and_no_buggy_concat() -> None:
+    from aistudio_dataset_guard import __version__
+
     text = ACTION_YML.read_text(encoding="utf-8")
-    assert "e.g. 1.6.2" in text
+    assert f"e.g. {__version__}" in text
     # The old concatenation produced ``aistudio-dataset-guard==1.6.1[parquet]``.
     assert "aistudio-dataset-guard==${GUARD_PACKAGE_VERSION}" not in text

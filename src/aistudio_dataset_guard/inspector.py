@@ -392,6 +392,7 @@ def inspect_local_files(
                     near_duplicate=near_leakage,
                     near_threshold=near_threshold,
                     benchmark_files=benchmark_files,
+                    multimodal_aware=check_media,
                 )
             )
         )

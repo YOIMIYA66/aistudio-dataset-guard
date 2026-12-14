@@ -587,6 +587,7 @@ class GuardClient:
         near_threshold: int = 3,
         benchmark: str | Path | None = None,
         max_memory_records: int = 200_000,
+        multimodal_aware: bool = False,
     ) -> dict[str, Any]:
         """Detect exact, normalized, and optional near-duplicate cross-split leakage and benchmark contamination."""
 
@@ -605,6 +606,7 @@ class GuardClient:
             near_threshold=near_threshold,
             benchmark_files=benchmark_files,
             max_memory_records=max_memory_records,
+            multimodal_aware=multimodal_aware,
         )
 
     def analyze_quality(

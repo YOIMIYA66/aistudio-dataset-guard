@@ -899,6 +899,7 @@ def compute_readiness_audit(
             near_duplicate=near_leakage,
             near_threshold=near_threshold,
             benchmark_files=benchmark_files,
+            multimodal_aware=check_media,
         )
 
     resolved_quality = quality_report
@@ -1242,6 +1243,7 @@ def run_local_pipeline(
                         near_duplicate=near_leakage,
                         near_threshold=near_threshold,
                         benchmark_files=benchmark_files,
+                        multimodal_aware=check_media,
                     )
                 if cached_quality is None and check_quality:
                     cached_quality = quality.analyze_dataset_quality(active_files)
