@@ -2,6 +2,24 @@
 
 > 本仓库所有版本更新日志与 GitHub Release 说明统一使用**简体中文**编写，并由 `.github/workflows/publish.yml` 与 CI 测试强制校验。
 
+## 1.6.0
+
+LLM 数据防投毒、近似泄露/评测集污染检测与大语料 `.jsonl.gz` 清洗闭环版本：新增零依赖 64-bit SimHash + 分段 LSH 近似泄露检测、本地评测集污染拦截、超大语料自动 SQLite 磁盘溢出保护、BiDi Trojan Source/零宽字符隐形投毒拦截与原子清理、流式语料质量退化探针，以及 `convert`/`sample`/`filter`/`split`/`fix` 全链路 `.jsonl.gz` 读写支持。保持零额外核心运行时依赖（仅依赖 `requests`），通过 `mypy --strict`（34 个模块）、`ruff` 与 638 项跨平台离线测试验证。
+
+### 新增
+
+- 零依赖近似泄露检测、评测集污染检测与 SQLite 磁盘溢出保护（`leakage.py`，CLI `--near-leakage` / `--near-threshold` / `--benchmark`，公开 API `simhash64()`、`hamming_distance64()`、`collect_benchmark_files()`）：
+  - 基于确定性 `blake2b` 的 64-bit SimHash 与分段 LSH（兼容中英文混合语料），可检出改词与模板微调后的跨切分近似泄露，且与精确/归一化命中不重复计数；
+  - 支持对本地评测集文件或目录执行污染比对并输出 `benchmark_contamination` 阻断错误（无显式 `train` 切分时自动回退对比全量训练文件）；
+  - 当单切分记录数超过 `max_memory_records`（默认 200,000）时自动无缝溢出至临时 SQLite 磁盘索引并在 `finally` 中安全关闭与清理，防止百万行级语料 OOM。
+- 隐形文本投毒检测与原子清理（`security.py`）：新增 `poison_bidi_override`（`error`，覆盖 `U+202A`–`U+202E` / `U+2066`–`U+2069` / `U+061C` / `U+200E` / `U+200F`）与 `poison_zero_width`（`warning`，覆盖 `U+200B`/`U+200C`/`U+2060`/嵌入式 `U+FEFF` 与非 Emoji ZWJ 注入），日志采用安全十六进制码位预览不泄露隐形控制符，支持 `scan --redact --apply` 一键剥离并保留合法文件头 UTF-8 BOM 与 Emoji ZWJ 序列。
+- 流式语料质量退化探针模块（`quality.py`，CLI `--check-quality` / SDK `GuardClient.analyze_quality()` / 公开 API `analyze_dataset_quality()`、`quality_to_findings()`）：支持 `.jsonl`、`.jsonl.gz`、`.json`、`.csv`、`.tsv` 与可选 `.parquet`，单遍检测超长 OOM 样本（`quality_extreme_length`）、空/极短回答（`quality_empty_response`）、中英文模板拒答漂移（`quality_refusal_drift`）、DPO `chosen`/`rejected` 长度偏置（`quality_dpo_length_bias`）与提示词模板坍塌（`quality_prompt_collapse`）。
+- `.jsonl.gz` 清洗与转换全链路读写闭环（`transform.py`、`sanitizer.py`）：`convert`、`sample`、`filter`、`split` 与 `fix` 全面支持 `.jsonl.gz` 流式读写，统一强制 TOCTOU 快照绑定、512 MiB 解压炸弹上限、损坏流清晰 `UsageError` 报错与确定性 `mtime=0` 同目录原子落盘。
+
+### 变更
+
+- 在 `inspector.py`、`pipeline.py`、`sdk.py`、`cli.py`、`ci_comment.py` 与 `action.yml` 中全面打通 `--near-leakage`、`--near-threshold`、`--benchmark` 与 `--check-quality` 参数；官方 GitHub Marketplace Action 同步新增 `near-leakage`、`benchmark`、`check-quality` 输入并在 PR 评审评论中展示跨切分/评测集泄露与质量探针摘要。
+
 ## 1.5.0
 
 数据防泄露、压缩归档与增量回归门禁升级版本：新增零依赖 train/val/test 跨切分数据泄露检测、`.jsonl.gz` 与 WebDataset `.tar`/`.tar.gz`/`.tgz` 流式安全体检、DPO 偏好对与 OpenAI Tools Schema 校验，以及面向 CI 的增量审计基线回归门禁。保持零额外核心运行时依赖（仅依赖 `requests`），通过 `mypy --strict`（33 个模块）、`ruff` 与 559 项跨平台离线测试验证（含 Python 3.13、`parquet-extra` 与官方 Action 自检）。

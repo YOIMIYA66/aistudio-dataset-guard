@@ -52,6 +52,8 @@ jobs:
           schema: openai-chat
           check-media: 'true'
           check-leakage: 'true'
+          near-leakage: 'true'
+          check-quality: 'true'
           parquet: 'true'
           baseline: dataset.lock.json
           baseline-audit: baseline-audit.json
@@ -72,6 +74,9 @@ jobs:
 | `schema` | `''` | SFT/DPO schema preset: `openai-chat`, `openai-tools`, `sharegpt`, `alpaca`, `dpo`, `auto`. Forwarded only when the installed CLI supports it. |
 | `check-media` | `false` | Enable multimodal asset reference integrity checks when supported. |
 | `check-leakage` | `false` | Enable `train`/`val`/`test` cross-split data leakage detection when supported. |
+| `near-leakage` | `false` | Enable 64-bit SimHash + LSH near-duplicate cross-split leakage detection when supported. |
+| `benchmark` | `''` | Optional local benchmark file or directory to check for training set contamination. |
+| `check-quality` | `false` | Enable streaming quality degradation probes (extreme length, empty/refusal drift, DPO length bias, prompt collapse). |
 | `parquet` | `false` | Install the optional `[parquet]` extra (`pyarrow`). |
 | `baseline` | `''` | Optional baseline lockfile or directory used for the dataset diff in the PR comment. |
 | `baseline-audit` | `''` | Optional baseline audit JSON report used for incremental quality regression gating (`### Quality Regression Gate`). |
@@ -81,7 +86,7 @@ jobs:
 | `upload-sarif` | `true` | Upload SARIF to GitHub Code Scanning. |
 | `comment-pr` | `false` | Upsert the sticky PR summary comment on `pull_request` events. |
 | `github-token` | `${{ github.token }}` | Token used for PR commenting. |
-| `package-version` | `''` | PyPI version to install (e.g. `1.5.0`), or `.` for the local checkout. Empty installs the latest release. |
+| `package-version` | `''` | PyPI version to install (e.g. `1.6.0`), or `.` for the local checkout. Empty installs the latest release. |
 | `python-version` | `3.12` | Python version for `actions/setup-python`. |
 | `exclude` | `''` | Newline-separated ignore globs, passed as repeated `--exclude` flags. |
 
