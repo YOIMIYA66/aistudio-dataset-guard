@@ -107,6 +107,7 @@ class GuardClient:
         extensions: str | None = None,
         schema: str | None = None,
         check_media: bool = False,
+        check_leakage: bool = False,
     ) -> list[models.HealthFinding]:
         """Run local (and optionally remote) preflight checks and return findings."""
 
@@ -116,6 +117,8 @@ class GuardClient:
             inspect_kwargs["schema"] = schema
         if check_media:
             inspect_kwargs["check_media"] = True
+        if check_leakage:
+            inspect_kwargs["check_leakage"] = True
         findings = inspector.inspect_local_files(files, **inspect_kwargs)
         if not remote:
             return findings
@@ -515,6 +518,9 @@ class GuardClient:
         *,
         schema: str | None = None,
         check_media: bool = False,
+        check_leakage: bool = False,
+        baseline_report: str | Path | dict[str, Any] | None = None,
+        max_score_drop: int = 0,
     ) -> dict[str, Any]:
         """Run full readiness audit (deep health + secret/PII scan + stats) returning 0-100 score."""
 
@@ -524,7 +530,43 @@ class GuardClient:
             audit_kwargs["schema"] = schema
         if check_media:
             audit_kwargs["check_media"] = True
-        return pipeline.compute_readiness_audit(files, **audit_kwargs)
+        if check_leakage:
+            audit_kwargs["check_leakage"] = True
+        result = pipeline.compute_readiness_audit(files, **audit_kwargs)
+        if baseline_report is not None:
+            from . import regression
+
+            base_payload = (
+                baseline_report
+                if isinstance(baseline_report, dict)
+                else regression.load_audit_report(Path(baseline_report))
+            )
+            result["regression"] = regression.compare_audit_reports(
+                base_payload,
+                result,
+                max_score_drop=max_score_drop,
+            )
+        return result
+
+    def detect_leakage(
+        self,
+        path: str | Path,
+        *,
+        mode: str = "both",
+        max_examples: int = 20,
+        split_overrides: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        """Detect exact and normalized cross-split leakage across train/val/test files."""
+
+        from . import leakage
+
+        files = self._collect(path)
+        return leakage.detect_split_leakage(
+            files,
+            mode=mode,
+            max_examples=max_examples,
+            split_overrides=split_overrides,
+        )
 
     def run_pipeline(
         self,
@@ -534,6 +576,7 @@ class GuardClient:
         apply: bool = False,
         schema: str | None = None,
         check_media: bool = False,
+        check_leakage: bool = False,
     ) -> dict[str, Any]:
         """Run a declarative local dataset preparation pipeline."""
 
@@ -543,6 +586,8 @@ class GuardClient:
             pipeline_kwargs["schema"] = schema
         if check_media:
             pipeline_kwargs["check_media"] = True
+        if check_leakage:
+            pipeline_kwargs["check_leakage"] = True
         return pipeline.run_local_pipeline(
             Path(local_dir),
             files,

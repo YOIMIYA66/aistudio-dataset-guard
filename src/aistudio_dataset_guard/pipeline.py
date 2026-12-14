@@ -18,10 +18,12 @@ from typing import IO, Any, cast
 
 from . import (
     __version__,
+    archives,
     config,
     formatting,
     ignore,
     inspector,
+    leakage,
     lfs,
     models,
     parquet_io,
@@ -608,6 +610,7 @@ def _assemble_audit_profile(file_profiles: list[dict[str, Any]]) -> dict[str, An
     total_est_tokens = 0
     total_tabular_rows = 0
     total_parquet_rows = 0
+    total_webdataset_samples = 0
     for entry in file_profiles:
         size = int(entry["bytes"])
         suffix = str(entry["extension"])
@@ -617,12 +620,15 @@ def _assemble_audit_profile(file_profiles: list[dict[str, Any]]) -> dict[str, An
         detail = entry.get("profile")
         if isinstance(detail, dict):
             fmt = detail.get("format")
-            if fmt == "jsonl":
+            if fmt in {"jsonl", "jsonl.gz"}:
                 total_jsonl_records += int(detail["records"])
                 total_jsonl_dupes += int(detail["duplicates"])
                 total_est_tokens += int(detail["estimatedTokens"])
             elif fmt == "parquet":
                 total_parquet_rows += int(detail["rows"])
+                total_est_tokens += int(detail.get("estimatedTokens", 0))
+            elif fmt == "webdataset":
+                total_webdataset_samples += int(detail["sampleCount"])
                 total_est_tokens += int(detail.get("estimatedTokens", 0))
             else:
                 total_tabular_rows += int(detail["rows"])
@@ -638,6 +644,7 @@ def _assemble_audit_profile(file_profiles: list[dict[str, Any]]) -> dict[str, An
         "estimatedTokens": total_est_tokens,
         "tabularRows": total_tabular_rows,
         "parquetRows": total_parquet_rows,
+        "webdatasetSamples": total_webdataset_samples,
         "extensions": [
             {
                 "extension": ext,
@@ -761,6 +768,34 @@ def _single_pass_audit_inputs(
                             counts_by_rule=counts_by_rule,
                         )
                     )
+                elif archives.is_compressed_jsonl(repo_path):
+                    health_findings.extend(
+                        archives.inspect_compressed_jsonl(local_path, repo_path)
+                    )
+                    arch_scan_findings, arch_counts = archives.scan_compressed_jsonl(
+                        local_path, repo_path
+                    )
+                    scan_findings.extend(arch_scan_findings)
+                    for rule_id, count in arch_counts.items():
+                        counts_by_rule[rule_id] = counts_by_rule.get(rule_id, 0) + count
+                    try:
+                        detail = archives.profile_compressed_jsonl(local_path, repo_path)
+                    except Exception:
+                        detail = None
+                elif archives.is_webdataset_tar(repo_path):
+                    health_findings.extend(
+                        archives.inspect_webdataset_tar(local_path, repo_path)
+                    )
+                    arch_scan_findings, arch_counts = archives.scan_webdataset_tar(
+                        local_path, repo_path
+                    )
+                    scan_findings.extend(arch_scan_findings)
+                    for rule_id, count in arch_counts.items():
+                        counts_by_rule[rule_id] = counts_by_rule.get(rule_id, 0) + count
+                    try:
+                        detail = archives.profile_webdataset_tar(local_path, repo_path)
+                    except Exception:
+                        detail = None
                 elif suffix == ".parquet":
                     if health_suffix == ".parquet":
                         health_findings.extend(
@@ -813,6 +848,7 @@ def compute_readiness_audit(
     profile: dict[str, Any] | None = None,
     schema: str | None = None,
     check_media: bool = False,
+    check_leakage: bool = False,
 ) -> dict[str, Any]:
     """Run deep health check, secret/PII scan, and ML profiler to produce a 0-100 readiness score."""
 
@@ -838,12 +874,18 @@ def compute_readiness_audit(
         )
         resolved_profile = profile if profile is not None else profiler.profile_dataset(files)
 
+    leakage_report: dict[str, Any] | None = None
+    if check_leakage:
+        leakage_report = leakage.detect_split_leakage(files)
+
     if health_findings is None:
         extra_health: list[models.HealthFinding] = []
         if normalized_schema is not None:
             extra_health.extend(validators.validate_dataset_schema(files, schema=normalized_schema))
         if check_media:
             extra_health.extend(validators.validate_multimodal_references(files))
+        if leakage_report is not None:
+            extra_health.extend(leakage.leakage_to_findings(leakage_report))
         if extra_health:
             resolved_health = resolved_health + extra_health
 
@@ -877,7 +919,7 @@ def compute_readiness_audit(
     else:
         grade = "F"
 
-    return {
+    result: dict[str, Any] = {
         "score": score,
         "grade": grade,
         "ready": score >= 80 and health_errors == 0 and secret_errors == 0,
@@ -892,6 +934,9 @@ def compute_readiness_audit(
         "findings": [f.as_dict() for f in all_findings],
         "_finding_objects": all_findings,
     }
+    if leakage_report is not None:
+        result["leakage"] = leakage_report
+    return result
 
 
 def render_audit_html(audit: dict[str, Any], *, title: str = "AI Studio Dataset Readiness Report") -> str:
@@ -1003,6 +1048,7 @@ def run_local_pipeline(
     excludes: list[str] | None = None,
     schema: str | None = None,
     check_media: bool = False,
+    check_leakage: bool = False,
 ) -> dict[str, Any]:
     """Execute a fail-fast declarative local dataset preparation pipeline."""
 
@@ -1064,6 +1110,7 @@ def run_local_pipeline(
             has_later_read_only
             and schema is None
             and not check_media
+            and not check_leakage
             and cached_health is None
             and cached_scan is None
             and cached_profile is None
@@ -1101,6 +1148,7 @@ def run_local_pipeline(
                     deep=True,
                     schema=normalized_schema,
                     check_media=check_media,
+                    check_leakage=check_leakage,
                 )
             )
             cached_health = findings
@@ -1120,6 +1168,7 @@ def run_local_pipeline(
                 profile=cached_profile,
                 schema=normalized_schema,
                 check_media=check_media,
+                check_leakage=check_leakage,
             )
             detail = f"score={audit['score']}/100 grade={audit['grade']}"
             if html_output is not None:

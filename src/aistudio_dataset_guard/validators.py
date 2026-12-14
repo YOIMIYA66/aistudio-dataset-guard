@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 import re
-from collections.abc import Callable, Iterator
+import zlib
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
 from . import lfs, models, paths, snapshot
 from .exceptions import UsageError, die
 
-SUPPORTED_SCHEMAS = frozenset({"openai-chat", "sharegpt", "alpaca", "auto"})
+SUPPORTED_SCHEMAS = frozenset(
+    {"openai-chat", "openai-tools", "sharegpt", "alpaca", "dpo", "auto"}
+)
 
 MAX_SCHEMA_FINDINGS_PER_FILE = 20
 MAX_MEDIA_FINDINGS_PER_FILE = 50
@@ -160,26 +164,47 @@ def validate_schema_name(schema: str | None) -> str | None:
     return normalized
 
 
+def _record_kind(repo_path: str) -> str | None:
+    """Classify a repository path as a supported JSON source, if any."""
+
+    lower = repo_path.lower()
+    if lower.endswith(".jsonl.gz"):
+        return ".jsonl.gz"
+    suffix = Path(lower).suffix
+    return suffix if suffix in _JSON_EXTENSIONS else None
+
+
+def _iter_jsonl_lines(handle: Iterable[bytes]) -> Iterator[tuple[int, Any]]:
+    for lineno, raw_line in enumerate(handle, start=1):
+        try:
+            text = raw_line.decode("utf-8").strip()
+        except UnicodeDecodeError:
+            continue
+        if not text:
+            continue
+        try:
+            yield lineno, json.loads(text)
+        except json.JSONDecodeError:
+            continue
+
+
 def _iter_records(local_path: Path, repo_path: str) -> Iterator[tuple[int, Any]]:
-    """Yield ``(line_no, record)`` for JSONL rows and JSON documents in O(1) memory."""
+    """Yield ``(line_no, record)`` for JSONL (incl. ``.jsonl.gz``) and JSON files in O(1) memory."""
 
     from . import inspector
 
-    ext = Path(repo_path).suffix.lower()
-    if ext == ".jsonl":
+    kind = _record_kind(repo_path)
+    if kind == ".jsonl":
         with inspector.open_bound_file(local_path, lambda: local_path.open("rb")) as handle:
-            for lineno, raw_line in enumerate(handle, start=1):
-                try:
-                    text = raw_line.decode("utf-8").strip()
-                except UnicodeDecodeError:
-                    continue
-                if not text:
-                    continue
-                try:
-                    yield lineno, json.loads(text)
-                except json.JSONDecodeError:
-                    continue
-    elif ext == ".json":
+            yield from _iter_jsonl_lines(handle)
+    elif kind == ".jsonl.gz":
+        try:
+            with inspector.open_bound_file(local_path, lambda: local_path.open("rb")) as raw:
+                with gzip.GzipFile(fileobj=raw, mode="rb") as handle:
+                    yield from _iter_jsonl_lines(handle)
+        except (gzip.BadGzipFile, EOFError, OSError, zlib.error):
+            return
+    elif kind == ".json":
         with inspector.open_bound_file(
             local_path, lambda: local_path.open("r", encoding="utf-8")
         ) as handle:
@@ -349,6 +374,325 @@ def _validate_alpaca_record(
         )
 
 
+def _valid_message_list(value: Any) -> bool:
+    if not isinstance(value, list) or not value:
+        return False
+    for message in value:
+        if not isinstance(message, dict):
+            return False
+        role = message.get("role")
+        if not isinstance(role, str) or role not in _OPENAI_ROLES:
+            return False
+        if not _valid_openai_content(message.get("content")):
+            return False
+    return True
+
+
+def _valid_dpo_payload(value: Any) -> bool:
+    if isinstance(value, str):
+        return value != ""
+    return _valid_message_list(value)
+
+
+def _dpo_payloads_equal(left: Any, right: Any) -> bool:
+    if isinstance(left, str) and isinstance(right, str):
+        return left.strip() == right.strip()
+    if isinstance(left, list) and isinstance(right, list):
+        return json.dumps(left, sort_keys=True) == json.dumps(right, sort_keys=True)
+    return False
+
+
+def _validate_dpo_record(
+    record: Any, repo_path: str, line_no: int, collector: _FindingCollector
+) -> None:
+    if not isinstance(record, dict):
+        collector.add_parts(
+            repo_path,
+            "error",
+            "schema_violation",
+            f"line {line_no}: dpo record must be a JSON object",
+        )
+        return
+    if not {"prompt", "chosen", "rejected"} <= record.keys():
+        collector.add_parts(
+            repo_path,
+            "error",
+            "schema_violation",
+            f"line {line_no}: dpo record requires 'prompt', 'chosen', and 'rejected'",
+        )
+        return
+    prompt = record.get("prompt")
+    chosen = record.get("chosen")
+    rejected = record.get("rejected")
+    if not _valid_dpo_payload(prompt):
+        collector.add_parts(
+            repo_path,
+            "error",
+            "schema_violation",
+            f"line {line_no}: dpo 'prompt' must be a non-empty string or message list",
+        )
+    if not _valid_dpo_payload(chosen):
+        collector.add_parts(
+            repo_path,
+            "error",
+            "schema_violation",
+            f"line {line_no}: dpo 'chosen' must be a non-empty string or message list",
+        )
+    if not _valid_dpo_payload(rejected):
+        collector.add_parts(
+            repo_path,
+            "error",
+            "schema_violation",
+            f"line {line_no}: dpo 'rejected' must be a non-empty string or message list",
+        )
+    if _dpo_payloads_equal(chosen, rejected):
+        collector.add_parts(
+            repo_path,
+            "warning",
+            "dpo_identical_pair",
+            f"line {line_no}: dpo 'chosen' and 'rejected' responses are identical",
+        )
+
+
+def _valid_tool_arguments(arguments: Any) -> bool:
+    if isinstance(arguments, dict):
+        return True
+    if isinstance(arguments, str):
+        try:
+            json.loads(arguments)
+        except json.JSONDecodeError:
+            return False
+        return True
+    return False
+
+
+def _validate_tools_field(
+    record: dict[str, Any], repo_path: str, line_no: int, collector: _FindingCollector
+) -> tuple[bool, set[str]]:
+    declared_names: set[str] = set()
+    if "tools" not in record:
+        return False, declared_names
+    tools = record.get("tools")
+    if not isinstance(tools, list) or not tools:
+        collector.add_parts(
+            repo_path,
+            "error",
+            "schema_violation",
+            f"line {line_no}: openai-tools 'tools' must be a non-empty list",
+        )
+        return True, declared_names
+    for index, tool in enumerate(tools, start=1):
+        if not isinstance(tool, dict):
+            collector.add_parts(
+                repo_path,
+                "error",
+                "schema_violation",
+                f"line {line_no}: tool {index} must be a JSON object",
+            )
+            continue
+        if tool.get("type") != "function":
+            collector.add_parts(
+                repo_path,
+                "error",
+                "schema_violation",
+                f"line {line_no}: tool {index} must have type 'function'",
+            )
+            continue
+        function = tool.get("function")
+        if not isinstance(function, dict):
+            collector.add_parts(
+                repo_path,
+                "error",
+                "schema_violation",
+                f"line {line_no}: tool {index} requires a 'function' object",
+            )
+            continue
+        name = function.get("name")
+        if not isinstance(name, str) or name == "":
+            collector.add_parts(
+                repo_path,
+                "error",
+                "schema_violation",
+                f"line {line_no}: tool {index} requires a non-empty function name",
+            )
+            continue
+        parameters = function.get("parameters")
+        if parameters is not None and not isinstance(parameters, dict):
+            collector.add_parts(
+                repo_path,
+                "error",
+                "schema_violation",
+                f"line {line_no}: tool {index} 'parameters' must be a JSON object",
+            )
+        declared_names.add(name)
+    return True, declared_names
+
+
+def _validate_tool_calls_and_messages(
+    messages: list[Any],
+    repo_path: str,
+    line_no: int,
+    collector: _FindingCollector,
+    tools_declared: bool,
+    declared_names: set[str],
+) -> None:
+    emitted_ids: set[str] = set()
+    for index, message in enumerate(messages, start=1):
+        if not isinstance(message, dict):
+            continue
+        role = message.get("role")
+        if role == "assistant":
+            tool_calls = message.get("tool_calls")
+            if tool_calls is None:
+                continue
+            if not isinstance(tool_calls, list) or not tool_calls:
+                collector.add_parts(
+                    repo_path,
+                    "error",
+                    "schema_violation",
+                    f"line {line_no}: message {index} 'tool_calls' must be a non-empty list",
+                )
+                continue
+            for call_index, call in enumerate(tool_calls, start=1):
+                if not isinstance(call, dict):
+                    collector.add_parts(
+                        repo_path,
+                        "error",
+                        "schema_violation",
+                        f"line {line_no}: message {index} tool_call {call_index} "
+                        "must be a JSON object",
+                    )
+                    continue
+                call_id = call.get("id")
+                if not isinstance(call_id, str) or call_id == "":
+                    collector.add_parts(
+                        repo_path,
+                        "error",
+                        "schema_violation",
+                        f"line {line_no}: message {index} tool_call {call_index} "
+                        "requires a non-empty 'id'",
+                    )
+                else:
+                    emitted_ids.add(call_id)
+                if call.get("type") != "function":
+                    collector.add_parts(
+                        repo_path,
+                        "error",
+                        "schema_violation",
+                        f"line {line_no}: message {index} tool_call {call_index} "
+                        "must have type 'function'",
+                    )
+                function = call.get("function")
+                if not isinstance(function, dict):
+                    collector.add_parts(
+                        repo_path,
+                        "error",
+                        "schema_violation",
+                        f"line {line_no}: message {index} tool_call {call_index} "
+                        "requires a 'function' object",
+                    )
+                    continue
+                name = function.get("name")
+                if not isinstance(name, str) or name == "":
+                    collector.add_parts(
+                        repo_path,
+                        "error",
+                        "schema_violation",
+                        f"line {line_no}: message {index} tool_call {call_index} "
+                        "requires a non-empty function name",
+                    )
+                elif tools_declared and name not in declared_names:
+                    collector.add_parts(
+                        repo_path,
+                        "error",
+                        "schema_violation",
+                        f"line {line_no}: message {index} tool_call {call_index} "
+                        f"references undeclared tool {name!r}",
+                    )
+                if not _valid_tool_arguments(function.get("arguments")):
+                    collector.add_parts(
+                        repo_path,
+                        "error",
+                        "schema_violation",
+                        f"line {line_no}: message {index} tool_call {call_index} "
+                        "'arguments' must be a JSON object or valid JSON string",
+                    )
+        elif role == "tool":
+            call_id = message.get("tool_call_id")
+            if not isinstance(call_id, str) or call_id == "":
+                collector.add_parts(
+                    repo_path,
+                    "error",
+                    "schema_violation",
+                    f"line {line_no}: message {index} (tool) requires a non-empty 'tool_call_id'",
+                )
+            elif call_id not in emitted_ids:
+                collector.add_parts(
+                    repo_path,
+                    "error",
+                    "schema_violation",
+                    f"line {line_no}: message {index} (tool) references unknown "
+                    f"tool_call_id {call_id!r}",
+                )
+
+
+def _validate_openai_tools_record(
+    record: Any, repo_path: str, line_no: int, collector: _FindingCollector
+) -> None:
+    _validate_openai_record(record, repo_path, line_no, collector)
+    if not isinstance(record, dict):
+        return
+    tools_declared, declared_names = _validate_tools_field(record, repo_path, line_no, collector)
+    messages = record.get("messages")
+    if isinstance(messages, list):
+        _validate_tool_calls_and_messages(
+            messages, repo_path, line_no, collector, tools_declared, declared_names
+        )
+
+
+def _detect_schema_from_record(record: Any) -> str | None:
+    """Best-effort schema detection used by the ``auto`` preset."""
+
+    if not isinstance(record, dict):
+        return None
+    if "chosen" in record and "rejected" in record:
+        return "dpo"
+    if "messages" in record:
+        messages = record.get("messages")
+        if "tools" in record:
+            return "openai-tools"
+        if isinstance(messages, list):
+            for message in messages:
+                if not isinstance(message, dict):
+                    continue
+                if message.get("role") == "tool":
+                    return "openai-tools"
+                if message.get("role") == "assistant" and "tool_calls" in message:
+                    return "openai-tools"
+        return "openai-chat"
+    if "conversations" in record:
+        return "sharegpt"
+    if any(key in record for key in ("instruction", "output", "prompt", "response")):
+        return "alpaca"
+    return None
+
+
+def _validate_auto_record(
+    record: Any, repo_path: str, line_no: int, collector: _FindingCollector
+) -> None:
+    detected = _detect_schema_from_record(record)
+    if detected == "openai-tools":
+        _validate_openai_tools_record(record, repo_path, line_no, collector)
+    elif detected == "openai-chat":
+        _validate_openai_record(record, repo_path, line_no, collector)
+    elif detected == "dpo":
+        _validate_dpo_record(record, repo_path, line_no, collector)
+    elif detected == "sharegpt":
+        _validate_sharegpt_record(record, repo_path, line_no, collector)
+    elif detected == "alpaca":
+        _validate_alpaca_record(record, repo_path, line_no, collector)
+
+
 def validate_dataset_schema(
     files: list[tuple[Path, str]], *, schema: str
 ) -> list[models.HealthFinding]:
@@ -360,21 +704,22 @@ def validate_dataset_schema(
 
     findings: list[models.HealthFinding] = []
     for local_path, repo_path in files:
-        if Path(repo_path).suffix.lower() not in _JSON_EXTENSIONS:
+        if _record_kind(repo_path) is None:
             continue
         collector = _FindingCollector(repo_path, MAX_SCHEMA_FINDINGS_PER_FILE)
         for line_no, record in _iter_records(local_path, repo_path):
-            if preset == "openai-chat":
+            if preset == "auto":
+                _validate_auto_record(record, repo_path, line_no, collector)
+            elif preset == "openai-tools":
+                _validate_openai_tools_record(record, repo_path, line_no, collector)
+            elif preset == "dpo":
+                _validate_dpo_record(record, repo_path, line_no, collector)
+            elif preset == "openai-chat":
                 _validate_openai_record(record, repo_path, line_no, collector)
             elif preset == "sharegpt":
                 _validate_sharegpt_record(record, repo_path, line_no, collector)
             elif preset == "alpaca":
                 _validate_alpaca_record(record, repo_path, line_no, collector)
-            elif isinstance(record, dict):
-                if "messages" in record:
-                    _validate_openai_record(record, repo_path, line_no, collector)
-                elif "conversations" in record:
-                    _validate_sharegpt_record(record, repo_path, line_no, collector)
         findings.extend(
             collector.finalize(
                 code="schema_findings_truncated",
@@ -552,7 +897,7 @@ def validate_multimodal_references(
     emitted_asset_codes: set[tuple[str, str]] = set()
 
     for local_path, repo_path in files:
-        if Path(repo_path).suffix.lower() not in _JSON_EXTENSIONS:
+        if _record_kind(repo_path) is None:
             continue
         normalized_repo_path = paths.normalize_repo_path(repo_path)
         parent_parts = normalized_repo_path.split("/")[:-1]
