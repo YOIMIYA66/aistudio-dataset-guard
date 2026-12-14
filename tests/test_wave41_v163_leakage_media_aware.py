@@ -432,3 +432,21 @@ def test_cli_check_audit_pipeline_media_aware_end_to_end(
     sdk_report = GuardClient("Example/data").detect_leakage(tmp_path, multimodal_aware=True)
     assert sdk_report["hasLeakage"] is False
     assert sdk_report["textTemplateOverlap"]["total"] == 1
+
+
+@pytest.mark.parametrize("same_bytes", [True, False])
+def test_benchmark_resolves_same_relative_media_path_in_its_own_root(
+    tmp_path: Path, same_bytes: bool
+) -> None:
+    dataset = tmp_path / "data"
+    bench = tmp_path / "bench"
+    ref = "images/x.gif"
+    _write_bytes(dataset / ref, GIF_RED)
+    _write_bytes(bench / ref, GIF_RED if same_bytes else GIF_BLUE)
+    _write_jsonl(dataset / "train.jsonl", [_vqa(ref)])
+    _write_jsonl(bench / "eval.jsonl", [_vqa(ref)])
+
+    report = GuardClient("Example/data").audit(dataset, check_media=True, benchmark=bench)
+    expected = "contaminated" if same_bytes else "clean"
+    assert report["leakage"]["benchmark"]["status"] == expected
+    assert report["ready"] is not same_bytes
