@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "aistudio-dataset-guard"
-version = "1.6.4"
+version = "1.6.5"
 description = "Lightweight, reliable CLI and Python SDK for validating, uploading, synchronizing, and verifying Baidu AI Studio datasets."
 readme = "README.md"
 license = { text = "MIT" }

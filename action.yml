@@ -78,7 +78,7 @@ inputs:
     required: false
     default: ${{ github.token }}
   package-version:
-    description: PyPI version to install (e.g. 1.6.4) or "." for the local checkout. Empty installs latest.
+    description: PyPI version to install (e.g. 1.6.5) or "." for the local checkout. Empty installs latest.
     required: false
     default: ''
   python-version:
