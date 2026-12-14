@@ -286,6 +286,10 @@ def inspect_local_files(
     schema: str | None = None,
     check_media: bool = False,
     check_leakage: bool = False,
+    near_leakage: bool = False,
+    near_threshold: int = 3,
+    benchmark: Path | None = None,
+    check_quality: bool = False,
 ) -> list[models.HealthFinding]:
     """Inspect bound local files for LFS pointers, config hazards, and optional deep integrity."""
 
@@ -376,10 +380,24 @@ def inspect_local_files(
             findings.extend(validators.validate_dataset_schema(files, schema=normalized_schema))
     if check_media:
         findings.extend(validators.validate_multimodal_references(files))
-    if check_leakage:
+    if check_leakage or near_leakage or benchmark is not None:
         from . import leakage
 
-        findings.extend(leakage.leakage_to_findings(leakage.detect_split_leakage(files)))
+        benchmark_files = leakage.collect_benchmark_files(benchmark) if benchmark is not None else None
+        findings.extend(
+            leakage.leakage_to_findings(
+                leakage.detect_split_leakage(
+                    files,
+                    near_duplicate=near_leakage,
+                    near_threshold=near_threshold,
+                    benchmark_files=benchmark_files,
+                )
+            )
+        )
+    if check_quality:
+        from . import quality
+
+        findings.extend(quality.quality_to_findings(quality.analyze_dataset_quality(files)))
     return findings
 
 

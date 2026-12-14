@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,22 @@ from .exceptions import UsageError, die
 
 TEXT_SCAN_EXTENSIONS = frozenset(
     {".jsonl", ".json", ".csv", ".tsv", ".txt", ".md", ".yaml", ".yml"}
+)
+
+# Unicode BiDi override/isolate/mark characters used by Trojan Source attacks.
+BIDI_OVERRIDE_CHARS = frozenset("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\u061c\u200e\u200f")
+# Zero-width / invisible injection characters (U+FEFF is only malicious when embedded mid-text).
+ZERO_WIDTH_CHARS = frozenset("\u200b\u200c\u200d\u2060\ufeff")
+# A single ZWJ between two emoji codepoints is a legitimate emoji sequence, not an injection.
+_EMOJI_ADJACENT = r"(?:[\U0001f000-\U0010ffff\u2600-\u27bf])"
+_BIDI_CLASS = "".join(sorted(BIDI_OVERRIDE_CHARS))
+_BIDI_OVERRIDE_RE = re.compile(f"[{_BIDI_CLASS}]+")
+# Always-flagged zero-width runs, an embedded BOM (a leading one at the start of a line is a
+# legitimate file marker since every scanner works line by line), repeated ZWJ runs, then a lone
+# ZWJ not sandwiched between emoji.
+_ZERO_WIDTH_RE = re.compile(
+    "[\u200b\u200c\u2060]+|(?<=.)\ufeff+"
+    f"|\u200d\u200d+|(?<!{_EMOJI_ADJACENT})\u200d|\u200d(?!{_EMOJI_ADJACENT})"
 )
 
 _CN_ID_WEIGHTS = (7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2)
@@ -106,10 +123,29 @@ DEFAULT_RULES: tuple[ScanRule, ...] = (
         pattern=re.compile(r"(?<!\d)[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx](?!\d)"),
         validator=_valid_cn_id,
     ),
+    ScanRule(
+        rule_id="poison_bidi_override",
+        severity="error",
+        placeholder="",
+        pattern=_BIDI_OVERRIDE_RE,
+    ),
+    ScanRule(
+        rule_id="poison_zero_width",
+        severity="warning",
+        placeholder="",
+        pattern=_ZERO_WIDTH_RE,
+    ),
 )
 
 
 def _mask_preview(raw: str) -> str:
+    invisible = Counter(char for char in raw if char in BIDI_OVERRIDE_CHARS or char in ZERO_WIDTH_CHARS)
+    if invisible:
+        codepoints = ", ".join(f"U+{ord(char):04X}" for char in invisible)
+        count = sum(invisible.values())
+        if count == len(raw):
+            return codepoints if len(raw) == 1 else f"{len(raw)} invisible chars ({codepoints})"
+        return f"*** + {count} invisible chars ({codepoints})"
     if len(raw) <= 6:
         return "***"
     return f"{raw[:3]}...{raw[-2:]}"
@@ -122,6 +158,9 @@ def _is_empty_or_binary(file_path: Path) -> bool:
 
 
 def redact_text(text: str, *, rules: tuple[ScanRule, ...] = DEFAULT_RULES) -> str:
+    leading_bom = text.startswith("\ufeff")
+    if leading_bom:
+        text = text[1:]
     for rule in rules:
         if rule.rule_id == "secret_private_key":
             text = _PEM_BLOCK_RE.sub(rule.placeholder, text)
@@ -133,7 +172,7 @@ def redact_text(text: str, *, rules: tuple[ScanRule, ...] = DEFAULT_RULES) -> st
             return current.placeholder
 
         text = rule.pattern.sub(_repl, text)
-    return text
+    return "\ufeff" + text if leading_bom else text
 
 
 def _record_rule_matches(

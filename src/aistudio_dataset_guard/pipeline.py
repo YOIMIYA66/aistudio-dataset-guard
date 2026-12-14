@@ -29,6 +29,7 @@ from . import (
     parquet_io,
     paths,
     profiler,
+    quality,
     receipt,
     sanitizer,
     sarif,
@@ -849,6 +850,10 @@ def compute_readiness_audit(
     schema: str | None = None,
     check_media: bool = False,
     check_leakage: bool = False,
+    near_leakage: bool = False,
+    near_threshold: int = 3,
+    benchmark: Path | None = None,
+    check_quality: bool = False,
 ) -> dict[str, Any]:
     """Run deep health check, secret/PII scan, and ML profiler to produce a 0-100 readiness score."""
 
@@ -875,8 +880,18 @@ def compute_readiness_audit(
         resolved_profile = profile if profile is not None else profiler.profile_dataset(files)
 
     leakage_report: dict[str, Any] | None = None
-    if check_leakage:
-        leakage_report = leakage.detect_split_leakage(files)
+    if check_leakage or near_leakage or benchmark is not None:
+        benchmark_files = leakage.collect_benchmark_files(benchmark) if benchmark is not None else None
+        leakage_report = leakage.detect_split_leakage(
+            files,
+            near_duplicate=near_leakage,
+            near_threshold=near_threshold,
+            benchmark_files=benchmark_files,
+        )
+
+    quality_report: dict[str, Any] | None = None
+    if check_quality:
+        quality_report = quality.analyze_dataset_quality(files)
 
     if health_findings is None:
         extra_health: list[models.HealthFinding] = []
@@ -886,6 +901,8 @@ def compute_readiness_audit(
             extra_health.extend(validators.validate_multimodal_references(files))
         if leakage_report is not None:
             extra_health.extend(leakage.leakage_to_findings(leakage_report))
+        if quality_report is not None:
+            extra_health.extend(quality.quality_to_findings(quality_report))
         if extra_health:
             resolved_health = resolved_health + extra_health
 
@@ -936,6 +953,8 @@ def compute_readiness_audit(
     }
     if leakage_report is not None:
         result["leakage"] = leakage_report
+    if quality_report is not None:
+        result["quality"] = {k: v for k, v in quality_report.items() if k != "findings"}
     return result
 
 
@@ -1049,6 +1068,10 @@ def run_local_pipeline(
     schema: str | None = None,
     check_media: bool = False,
     check_leakage: bool = False,
+    near_leakage: bool = False,
+    near_threshold: int = 3,
+    benchmark: Path | None = None,
+    check_quality: bool = False,
 ) -> dict[str, Any]:
     """Execute a fail-fast declarative local dataset preparation pipeline."""
 
@@ -1111,6 +1134,9 @@ def run_local_pipeline(
             and schema is None
             and not check_media
             and not check_leakage
+            and not near_leakage
+            and benchmark is None
+            and not check_quality
             and cached_health is None
             and cached_scan is None
             and cached_profile is None
@@ -1149,6 +1175,10 @@ def run_local_pipeline(
                     schema=normalized_schema,
                     check_media=check_media,
                     check_leakage=check_leakage,
+                    near_leakage=near_leakage,
+                    near_threshold=near_threshold,
+                    benchmark=benchmark,
+                    check_quality=check_quality,
                 )
             )
             cached_health = findings
@@ -1169,6 +1199,10 @@ def run_local_pipeline(
                 schema=normalized_schema,
                 check_media=check_media,
                 check_leakage=check_leakage,
+                near_leakage=near_leakage,
+                near_threshold=near_threshold,
+                benchmark=benchmark,
+                check_quality=check_quality,
             )
             detail = f"score={audit['score']}/100 grade={audit['grade']}"
             if html_output is not None:

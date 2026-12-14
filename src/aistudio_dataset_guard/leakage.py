@@ -2,6 +2,9 @@
 
 Every data file is read through :func:`inspector.open_bound_file`, so symbolic links and sources that
 drift between binding and reading are rejected instead of being hashed.
+
+Near-duplicate detection pairs a deterministic 64-bit SimHash with band LSH, and oversized per-split
+indexes spill transparently to a temporary SQLite database that is removed in a ``finally`` block.
 """
 
 from __future__ import annotations
@@ -10,9 +13,13 @@ import csv
 import gzip
 import hashlib
 import json
+import os
 import re
+import sqlite3
 import string
+import tempfile
 import unicodedata
+from collections import Counter
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
@@ -24,6 +31,8 @@ from .inspector import open_bound_file
 SPLITS: tuple[str, ...] = ("train", "val", "test")
 MODES: tuple[str, ...] = ("exact", "normalized", "both")
 FINDING_CODE = "split_leakage"
+BENCHMARK_FINDING_CODE = "benchmark_contamination"
+NEAR_THRESHOLD_MAX = 8
 
 _PAIRS: tuple[tuple[str, str, str], ...] = (
     ("train", "test", "train_test"),
@@ -138,6 +147,57 @@ def _digest(text: str) -> bytes:
     return hashlib.sha256(text.encode("utf-8")).digest()[:_DIGEST_BYTES]
 
 
+_WORD_TOKEN_RE = re.compile(r"[a-z0-9]+")
+_CJK_RUN_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]+")
+_NEAR_MIN_CHARS = 20
+_CJK_GRAM = 3
+
+
+def _near_tokens(text: str) -> list[str]:
+    """Word tokens for Latin text plus character 3-grams for CJK runs; falls back to 3-grams."""
+
+    folded = normalize_text(text)
+    tokens = _WORD_TOKEN_RE.findall(folded)
+    cjk = "".join(_CJK_RUN_RE.findall(folded))
+    tokens.extend(cjk[start : start + _CJK_GRAM] for start in range(len(cjk) - _CJK_GRAM + 1))
+    if len(tokens) < _CJK_GRAM:
+        compact = folded.replace(" ", "")
+        tokens = [compact[start : start + _CJK_GRAM] for start in range(len(compact) - _CJK_GRAM + 1)]
+        tokens = tokens or list(compact)
+    return tokens
+
+
+def simhash64(text: str) -> int:
+    """Return a deterministic 64-bit SimHash fingerprint of ``text``."""
+
+    weights = [0] * 64
+    for token, weight in Counter(_near_tokens(text)).items():
+        hashed = int.from_bytes(hashlib.blake2b(token.encode("utf-8"), digest_size=8).digest(), "big")
+        for bit in range(64):
+            weights[bit] += weight if hashed >> bit & 1 else -weight
+    fingerprint = 0
+    for bit, weight in enumerate(weights):
+        if weight > 0:
+            fingerprint |= 1 << bit
+    return fingerprint
+
+
+def hamming_distance64(a: int, b: int) -> int:
+    """Return the number of differing bits between two 64-bit fingerprints."""
+
+    return bin(a ^ b).count("1")
+
+
+def _band_layout(near_threshold: int) -> tuple[int, int]:
+    """Return ``(bands, bits_per_band)`` so any two fingerprints within the threshold share a band."""
+
+    if near_threshold <= 3:
+        return 4, 16
+    if near_threshold <= 7:
+        return 8, 8
+    return 16, 4
+
+
 def _segment_root(segment: str) -> str:
     """Strip ``.jsonl.gz`` / ``.csv`` style suffixes from one path segment."""
 
@@ -202,18 +262,265 @@ def _iter_file_records(local_path: Path, repo_path: str, notes: list[str]) -> It
             notes.append(f"skipped unreadable Parquet file: {exc}")
 
 
+_SPILL_BATCH = 2000
+_SPILL_SCHEMA: tuple[str, ...] = (
+    "CREATE TABLE exact (seq INTEGER PRIMARY KEY, digest BLOB UNIQUE, path TEXT, lineno INTEGER, preview TEXT)",
+    "CREATE TABLE norm (seq INTEGER PRIMARY KEY, digest BLOB UNIQUE, path TEXT, lineno INTEGER, preview TEXT)",
+    "CREATE TABLE variants (digest BLOB, exact BLOB, PRIMARY KEY (digest, exact))",
+    "CREATE TABLE near (seq INTEGER PRIMARY KEY, exact BLOB UNIQUE, fp BLOB, norm BLOB)",
+    "CREATE TABLE bands (band INTEGER, value INTEGER, exact BLOB, PRIMARY KEY (band, value, exact))",
+)
+_HIT_TABLES: dict[str, str] = {"exact": "exact", "norm": "norm"}
+_PENDING_INSERTS: dict[str, str] = {
+    "exact": "INSERT OR IGNORE INTO exact VALUES (NULL, ?, ?, ?, ?)",
+    "norm": "INSERT OR IGNORE INTO norm VALUES (NULL, ?, ?, ?, ?)",
+    "variants": "INSERT OR IGNORE INTO variants VALUES (?, ?)",
+    "near": "INSERT OR IGNORE INTO near VALUES (NULL, ?, ?, ?)",
+    "bands": "INSERT OR IGNORE INTO bands VALUES (?, ?, ?)",
+}
+
+
 class _SplitIndex:
-    """Per-split digest index; within-split duplicates collapse onto their first location."""
+    """Per-split digest index; within-split duplicates collapse onto their first location.
 
-    __slots__ = ("exact", "files", "norm", "records", "variants", "_previews")
+    Records live in dicts until ``records`` exceeds ``max_memory_records``, after which everything is
+    flushed to a temporary SQLite database (and later rows are batched into it) with identical query
+    semantics. Call :meth:`close` (or use the index as a context manager) to drop the temp files.
+    """
 
-    def __init__(self) -> None:
+    __slots__ = (
+        "bands",
+        "exact",
+        "files",
+        "near",
+        "norm",
+        "records",
+        "variants",
+        "_conn",
+        "_max_memory_records",
+        "_near_threshold",
+        "_pending_hits",
+        "_pending_near",
+        "_pending_rows",
+        "_pending_variants",
+        "_previews",
+        "_spilled",
+        "_tmpdir",
+    )
+
+    def __init__(
+        self, *, max_memory_records: int = 200_000, near_threshold: int | None = None
+    ) -> None:
         self.exact: dict[bytes, _Hit] = {}
         self.norm: dict[bytes, _Hit] = {}
         self.variants: dict[bytes, bytes | set[bytes]] = {}
+        self.near: dict[bytes, tuple[int, bytes | None]] = {}
+        self.bands: dict[tuple[int, int], list[bytes]] = {}
         self.files: list[str] = []
         self.records = 0
+        self._max_memory_records = max_memory_records
+        self._near_threshold = near_threshold
         self._previews = 0
+        self._conn: sqlite3.Connection | None = None
+        self._tmpdir: tempfile.TemporaryDirectory[str] | None = None
+        self._pending_rows: dict[str, list[tuple[Any, ...]]] = {}
+        self._pending_hits: dict[str, dict[bytes, _Hit]] = {}
+        self._pending_variants: dict[bytes, set[bytes]] = {}
+        self._pending_near: dict[bytes, tuple[int, bytes | None]] = {}
+        self._spilled = False
+
+    def __enter__(self) -> _SplitIndex:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
+    @property
+    def spilled(self) -> bool:
+        return self._spilled
+
+    def close(self) -> None:
+        conn, self._conn = self._conn, None
+        tmpdir, self._tmpdir = self._tmpdir, None
+        self._pending_rows.clear()
+        self._pending_hits.clear()
+        self._pending_variants.clear()
+        self._pending_near.clear()
+        try:
+            if conn is not None:
+                conn.close()
+        finally:
+            if tmpdir is not None:
+                tmpdir.cleanup()
+
+    def _spill(self) -> None:
+        tmpdir = tempfile.TemporaryDirectory(prefix="aistudio-leakage-")
+        conn: sqlite3.Connection | None = None
+        try:
+            conn = sqlite3.connect(os.path.join(tmpdir.name, "index.sqlite"), isolation_level=None)
+            for pragma in ("journal_mode=MEMORY", "synchronous=OFF", "temp_store=MEMORY"):
+                conn.execute(f"PRAGMA {pragma}")
+            for statement in _SPILL_SCHEMA:
+                conn.execute(statement)
+            conn.execute("BEGIN")
+            for table in ("exact", "norm"):
+                conn.executemany(
+                    f"INSERT INTO {_HIT_TABLES[table]} VALUES (NULL, ?, ?, ?, ?)",
+                    self._hit_rows(table),
+                )
+            conn.executemany(
+                "INSERT INTO variants VALUES (?, ?)",
+                (
+                    (norm_digest, exact)
+                    for norm_digest, variants in self.variants.items()
+                    for exact in ((variants,) if isinstance(variants, bytes) else variants)
+                ),
+            )
+            conn.executemany(
+                "INSERT INTO near VALUES (NULL, ?, ?, ?)",
+                (
+                    (exact, fingerprint.to_bytes(8, "big"), norm_digest)
+                    for exact, (fingerprint, norm_digest) in self.near.items()
+                ),
+            )
+            conn.executemany(
+                "INSERT INTO bands VALUES (?, ?, ?)",
+                (
+                    (band, value, exact)
+                    for (band, value), digests in self.bands.items()
+                    for exact in digests
+                ),
+            )
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn is not None:
+                conn.close()
+            tmpdir.cleanup()
+            raise
+        self._conn = conn
+        self._tmpdir = tmpdir
+        self._spilled = True
+        self.exact = {}
+        self.norm = {}
+        self.variants = {}
+        self.near = {}
+        self.bands = {}
+
+    def _hit_rows(self, table: str) -> Iterator[tuple[Any, ...]]:
+        hits = self.exact if table == "exact" else self.norm
+        for digest, (path, lineno, preview) in hits.items():
+            yield digest, path, lineno, preview
+
+    def _flush_pending(self) -> None:
+        conn = self._conn
+        if conn is None or not self._pending_rows:
+            return
+        conn.execute("BEGIN")
+        for table, rows in self._pending_rows.items():
+            conn.executemany(_PENDING_INSERTS[table], rows)
+        conn.execute("COMMIT")
+        self._pending_rows.clear()
+        self._pending_hits.clear()
+        self._pending_variants.clear()
+        self._pending_near.clear()
+
+    def _queue(self, table: str, row: tuple[Any, ...]) -> None:
+        self._pending_rows.setdefault(table, []).append(row)
+        if sum(len(rows) for rows in self._pending_rows.values()) >= _SPILL_BATCH:
+            self._flush_pending()
+
+    def _insert_hit(self, table: str, digest: bytes, hit: _Hit) -> None:
+        if self._conn is None:
+            hits = self.exact if table == "exact" else self.norm
+            hits[digest] = hit
+            return
+        self._pending_hits.setdefault(table, {})[digest] = hit
+        self._queue(table, (digest, hit[0], hit[1], hit[2]))
+
+    def _get_hit(self, table: str, digest: bytes) -> _Hit | None:
+        if self._conn is None:
+            hits = self.exact if table == "exact" else self.norm
+            return hits.get(digest)
+        pending_hit = self._pending_hits.get(table, {}).get(digest)
+        if pending_hit is not None:
+            return pending_hit
+        row = self._conn.execute(
+            f"SELECT path, lineno, preview FROM {_HIT_TABLES[table]} WHERE digest = ?", (digest,)
+        ).fetchone()
+        if row is None:
+            return None
+        return str(row[0]), int(row[1]), str(row[2])
+
+    def _iter_hits(self, table: str) -> Iterator[tuple[bytes, _Hit]]:
+        if self._conn is None:
+            hits = self.exact if table == "exact" else self.norm
+            yield from hits.items()
+            return
+        self._flush_pending()
+        cursor = self._conn.execute(
+            f"SELECT digest, path, lineno, preview FROM {_HIT_TABLES[table]} ORDER BY seq"
+        )
+        for row in cursor:
+            yield bytes(row[0]), (str(row[1]), int(row[2]), str(row[3]))
+
+    def _count(self, table: str) -> int:
+        if self._conn is None:
+            hits = self.exact if table == "exact" else self.norm
+            return len(hits)
+        self._flush_pending()
+        row = self._conn.execute(f"SELECT COUNT(*) FROM {_HIT_TABLES[table]}").fetchone()
+        return int(row[0])
+
+    def count_exact(self) -> int:
+        return self._count("exact")
+
+    def count_norm(self) -> int:
+        return self._count("norm")
+
+    def get_exact(self, digest: bytes) -> _Hit | None:
+        return self._get_hit("exact", digest)
+
+    def get_norm(self, digest: bytes) -> _Hit | None:
+        return self._get_hit("norm", digest)
+
+    def variants_of(self, norm_digest: bytes) -> bytes | set[bytes] | None:
+        if self._conn is None:
+            return self.variants.get(norm_digest)
+        rows = self._conn.execute(
+            "SELECT exact FROM variants WHERE digest = ?", (norm_digest,)
+        ).fetchall()
+        variants = {bytes(row[0]) for row in rows} | self._pending_variants.get(norm_digest, set())
+        return variants or None
+
+    def fingerprint(self, exact: bytes) -> int | None:
+        if self._conn is None:
+            entry = self.near.get(exact)
+            return None if entry is None else entry[0]
+        pending_entry = self._pending_near.get(exact)
+        if pending_entry is not None:
+            return pending_entry[0]
+        row = self._conn.execute("SELECT fp FROM near WHERE exact = ?", (exact,)).fetchone()
+        return None if row is None else int.from_bytes(bytes(row[0]), "big")
+
+    def band_candidates(self, band: int, value: int) -> list[bytes]:
+        if self._conn is None:
+            return self.bands.get((band, value), [])
+        self._flush_pending()
+        rows = self._conn.execute(
+            "SELECT exact FROM bands WHERE band = ? AND value = ? ORDER BY rowid", (band, value)
+        ).fetchall()
+        return [bytes(row[0]) for row in rows]
+
+    def iter_near(self) -> Iterator[tuple[bytes, int, bytes | None]]:
+        if self._conn is None:
+            for exact, (fingerprint, norm_digest) in self.near.items():
+                yield exact, fingerprint, norm_digest
+            return
+        self._flush_pending()
+        cursor = self._conn.execute("SELECT exact, fp, norm FROM near ORDER BY seq")
+        for row in cursor:
+            norm_digest = bytes(row[2]) if row[2] is not None else None
+            yield bytes(row[0]), int.from_bytes(bytes(row[1]), "big"), norm_digest
 
     def add(self, text: str, repo_path: str, lineno: int, *, normalized: bool) -> None:
         stripped = text.strip()
@@ -221,24 +528,61 @@ class _SplitIndex:
             return
         self.records += 1
         exact = _digest(stripped)
-        if exact not in self.exact:
-            self.exact[exact] = (repo_path, lineno, self._preview(stripped))
-        if not normalized:
+        if self._get_hit("exact", exact) is None:
+            self._insert_hit("exact", exact, (repo_path, lineno, self._preview(stripped)))
+        folded = normalize_text(stripped) if normalized or self._near_threshold is not None else ""
+        norm = _digest(folded) if folded else None
+        if normalized and norm is not None:
+            if self._get_hit("norm", norm) is None:
+                first = self._get_hit("exact", exact)
+                if first is not None:
+                    self._insert_hit("norm", norm, first)
+            current = self.variants_of(norm)
+            if current is None:
+                self._insert_variants(norm, (exact,))
+            elif isinstance(current, bytes):
+                if current != exact:
+                    self._insert_variants(norm, (current, exact))
+            elif exact not in current:
+                self._insert_variants(norm, (exact,))
+        if self._near_threshold is not None and len(folded) >= _NEAR_MIN_CHARS:
+            fingerprint = simhash64(stripped)
+            self._insert_near(exact, fingerprint, norm)
+        if self._conn is None and self.records > self._max_memory_records:
+            self._spill()
+
+    def _insert_variants(self, norm_digest: bytes, exacts: tuple[bytes, ...]) -> None:
+        if self._conn is not None:
+            self._pending_variants.setdefault(norm_digest, set()).update(exacts)
+            for exact in exacts:
+                self._queue("variants", (norm_digest, exact))
             return
-        folded = normalize_text(stripped)
-        if not folded:
-            return
-        norm = _digest(folded)
-        if norm not in self.norm:
-            self.norm[norm] = self.exact[exact]
-        current = self.variants.get(norm)
-        if current is None:
-            self.variants[norm] = exact
-        elif current != exact:
-            if isinstance(current, set):
-                current.add(exact)
+        current = self.variants.get(norm_digest)
+        variants: set[bytes] = set(current) if isinstance(current, set) else {current} if current else set()
+        variants.update(exacts)
+        self.variants[norm_digest] = next(iter(variants)) if len(variants) == 1 else variants
+
+    def _insert_near(self, exact: bytes, fingerprint: int, norm: bytes | None) -> None:
+        if self._conn is None:
+            if exact in self.near:
+                return
+            self.near[exact] = (fingerprint, norm)
+        else:
+            if self.fingerprint(exact) is not None:
+                return
+            self._pending_near[exact] = (fingerprint, norm)
+            self._queue("near", (exact, fingerprint.to_bytes(8, "big"), norm))
+        self._insert_bands(exact, fingerprint)
+
+    def _insert_bands(self, exact: bytes, fingerprint: int) -> None:
+        bands, width = _band_layout(self._near_threshold or 0)
+        mask = (1 << width) - 1
+        for band in range(bands):
+            value = (fingerprint >> (width * band)) & mask
+            if self._conn is None:
+                self.bands.setdefault((band, value), []).append(exact)
             else:
-                self.variants[norm] = {current, exact}
+                self._queue("bands", (band, value, exact))
 
     def _preview(self, text: str) -> str:
         if self._previews >= _PREVIEW_CACHE_LIMIT:
@@ -248,17 +592,19 @@ class _SplitIndex:
 
 
 def _ordered_overlap(
-    left: dict[bytes, _Hit], right: dict[bytes, _Hit]
+    left: _SplitIndex, right: _SplitIndex, table: str
 ) -> Iterator[tuple[bytes, _Hit, _Hit]]:
-    small, large = (left, right) if len(left) <= len(right) else (right, left)
-    for digest, hit in small.items():
-        other = large.get(digest)
+    small, large = (left, right) if left._count(table) <= right._count(table) else (right, left)
+    for digest, hit in small._iter_hits(table):
+        other = large._get_hit(table, digest)
         if other is None:
             continue
         yield (digest, hit, other) if small is left else (digest, other, hit)
 
 
-def _variants_overlap(left: bytes | set[bytes], right: bytes | set[bytes]) -> bool:
+def _variants_overlap(left: bytes | set[bytes] | None, right: bytes | set[bytes] | None) -> bool:
+    if left is None or right is None:
+        return False
     left_set = left if isinstance(left, set) else {left}
     right_set = right if isinstance(right, set) else {right}
     return not left_set.isdisjoint(right_set)
@@ -267,10 +613,44 @@ def _variants_overlap(left: bytes | set[bytes], right: bytes | set[bytes]) -> bo
 def _iter_normalized_overlap(
     left: _SplitIndex, right: _SplitIndex, *, skip_exact: bool
 ) -> Iterator[tuple[_Hit, _Hit]]:
-    for norm, source, target in _ordered_overlap(left.norm, right.norm):
-        if skip_exact and _variants_overlap(left.variants[norm], right.variants[norm]):
+    for norm, source, target in _ordered_overlap(left, right, "norm"):
+        if skip_exact and _variants_overlap(left.variants_of(norm), right.variants_of(norm)):
             continue
         yield source, target
+
+
+def _iter_near_overlap(
+    left: _SplitIndex, right: _SplitIndex, *, near_threshold: int, normalized: bool
+) -> Iterator[tuple[_Hit, _Hit, int]]:
+    """Yield ``(source, target, hamming_distance)`` for right records that only near-match left."""
+
+    bands, width = _band_layout(near_threshold)
+    mask = (1 << width) - 1
+    for exact, fingerprint, norm in right.iter_near():
+        if left.get_exact(exact) is not None:
+            continue
+        if normalized and norm is not None and left.get_norm(norm) is not None:
+            continue
+        best: tuple[int, bytes] | None = None
+        seen: set[bytes] = set()
+        for band in range(bands):
+            value = (fingerprint >> (width * band)) & mask
+            for candidate in left.band_candidates(band, value):
+                if candidate in seen:
+                    continue
+                seen.add(candidate)
+                candidate_fp = left.fingerprint(candidate)
+                if candidate_fp is None:
+                    continue
+                distance = hamming_distance64(fingerprint, candidate_fp)
+                if distance <= near_threshold and (best is None or (distance, candidate) < best):
+                    best = (distance, candidate)
+        if best is None:
+            continue
+        source = left.get_exact(best[1])
+        target = right.get_exact(exact)
+        if source is not None and target is not None:
+            yield source, target, best[0]
 
 
 def _add_example(
@@ -280,20 +660,54 @@ def _add_example(
     match_type: str,
     source: _Hit,
     target: _Hit,
+    hamming_distance: int | None = None,
 ) -> None:
     if len(examples) >= max_examples:
         return
-    examples.append(
-        {
-            "pair": pair,
-            "matchType": match_type,
-            "sourcePath": source[0],
-            "sourceLine": source[1],
-            "targetPath": target[0],
-            "targetLine": target[1],
-            "preview": source[2],
-        }
-    )
+    example: dict[str, Any] = {
+        "pair": pair,
+        "matchType": match_type,
+        "sourcePath": source[0],
+        "sourceLine": source[1],
+        "targetPath": target[0],
+        "targetLine": target[1],
+        "preview": source[2],
+    }
+    if hamming_distance is not None:
+        example["hammingDistance"] = hamming_distance
+    examples.append(example)
+
+
+def _count_matches(
+    left: _SplitIndex,
+    right: _SplitIndex,
+    pair: str,
+    examples: list[dict[str, Any]],
+    max_examples: int,
+    *,
+    mode: str,
+    near_duplicate: bool,
+    near_threshold: int,
+) -> dict[str, int]:
+    counts = {"exact": 0, "normalized": 0}
+    if near_duplicate:
+        counts["near"] = 0
+    if mode != "normalized":
+        for _key, source, target in _ordered_overlap(left, right, "exact"):
+            counts["exact"] += 1
+            _add_example(examples, max_examples, pair, "exact", source, target)
+    if mode != "exact":
+        for source, target in _iter_normalized_overlap(left, right, skip_exact=mode == "both"):
+            counts["normalized"] += 1
+            _add_example(examples, max_examples, pair, "normalized", source, target)
+    if near_duplicate:
+        for source, target, distance in _iter_near_overlap(
+            left, right, near_threshold=near_threshold, normalized=mode != "exact"
+        ):
+            counts["near"] = counts.get("near", 0) + 1
+            _add_example(examples, max_examples, pair, "near", source, target, distance)
+    counts["total"] = sum(counts.values())
+    return counts
 
 
 def _bind(local_path: Path) -> Path:
@@ -302,84 +716,185 @@ def _bind(local_path: Path) -> Path:
     return snapshot.validate_local_upload_file(local_path)
 
 
+def _read_records(
+    local_path: Path, repo_path: str, targets: list[_SplitIndex], *, normalized: bool
+) -> list[str]:
+    notes: list[str] = []
+    try:
+        bound = _bind(local_path)
+        for lineno, text in _iter_file_records(bound, repo_path, notes):
+            for target in targets:
+                target.add(text, repo_path, lineno, normalized=normalized)
+    except GuardError:
+        raise
+    except (OSError, EOFError, UnicodeDecodeError, ValueError, csv.Error) as exc:
+        notes.append(f"skipped unreadable file: {exc}")
+    return notes
+
+
+def _is_supported(repo_path: str) -> bool:
+    return repo_path.lower().endswith(_SUPPORTED_SUFFIXES)
+
+
 def detect_split_leakage(
     files: list[tuple[Path, str]],
     *,
     mode: str = "both",
     max_examples: int = 20,
     split_overrides: dict[str, str] | None = None,
+    near_duplicate: bool = False,
+    near_threshold: int = 3,
+    benchmark_files: list[tuple[Path, str]] | None = None,
+    max_memory_records: int = 200_000,
 ) -> dict[str, Any]:
-    """Hash every split file and report exact / normalized overlaps across ``train`` / ``val`` / ``test``.
+    """Hash every split file and report exact / normalized / near overlaps across ``train`` / ``val`` / ``test``.
 
     CSV and TSV files treat their first row as a header. Files that are not already bound by
     :func:`snapshot.iter_files` are bound on first use, so plain paths work too.
+
+    ``near_duplicate`` adds SimHash + LSH near-duplicate matching (``near_threshold`` is the maximum
+    Hamming distance, 0..8). ``benchmark_files`` are compared against the ``train`` records (or every
+    dataset record when no ``train`` split exists) for benchmark contamination. Per-split indexes spill
+    to a temporary SQLite database once they hold more than ``max_memory_records`` records.
     """
 
     if mode not in MODES:
         die(f"Invalid leakage detection mode {mode!r}: expected one of {', '.join(MODES)}.", error=UsageError)
+    if isinstance(near_threshold, bool) or not isinstance(near_threshold, int) or not 0 <= near_threshold <= NEAR_THRESHOLD_MAX:
+        die(
+            f"Invalid near-duplicate threshold {near_threshold!r}: expected an integer between "
+            f"0 and {NEAR_THRESHOLD_MAX}.",
+            error=UsageError,
+        )
+    if isinstance(max_memory_records, bool) or not isinstance(max_memory_records, int) or max_memory_records < 1:
+        die(
+            f"Invalid max memory records {max_memory_records!r}: expected an integer >= 1.",
+            error=UsageError,
+        )
     normalized = mode != "exact"
-    indexes: dict[str, _SplitIndex] = {split: _SplitIndex() for split in SPLITS}
+    benchmarks = list(benchmark_files) if benchmark_files is not None else []
+    has_train = any(
+        _is_supported(repo_path) and infer_split_name(repo_path, split_overrides) == "train"
+        for _, repo_path in files
+    )
+    near_arg = near_threshold if near_duplicate else None
+
+    def _new_index() -> _SplitIndex:
+        return _SplitIndex(max_memory_records=max_memory_records, near_threshold=near_arg)
+
+    indexes: dict[str, _SplitIndex] = {split: _new_index() for split in SPLITS}
+    fallback: _SplitIndex | None = _new_index() if benchmarks and not has_train else None
+    benchmark_index: _SplitIndex | None = _new_index() if benchmarks else None
     skipped: list[dict[str, str]] = []
     examples: list[dict[str, Any]] = []
 
-    for local_path, repo_path in files:
-        split = infer_split_name(repo_path, split_overrides)
-        if split is None or not repo_path.lower().endswith(_SUPPORTED_SUFFIXES):
-            continue
-        index = indexes[split]
-        index.files.append(repo_path)
-        notes: list[str] = []
-        try:
-            bound = _bind(local_path)
-            for lineno, text in _iter_file_records(bound, repo_path, notes):
-                index.add(text, repo_path, lineno, normalized=normalized)
-        except GuardError:
-            raise
-        except (OSError, EOFError, UnicodeDecodeError, ValueError, csv.Error) as exc:
-            notes.append(f"skipped unreadable file: {exc}")
-        skipped.extend({"path": repo_path, "reason": note} for note in notes)
+    try:
+        for local_path, repo_path in files:
+            if not _is_supported(repo_path):
+                continue
+            split = infer_split_name(repo_path, split_overrides)
+            targets: list[_SplitIndex] = [indexes[split]] if split is not None else []
+            if fallback is not None:
+                targets.append(fallback)
+            if not targets:
+                continue
+            if split is not None:
+                indexes[split].files.append(repo_path)
+            notes = _read_records(local_path, repo_path, targets, normalized=normalized)
+            skipped.extend({"path": repo_path, "reason": note} for note in notes)
 
-    pair_counts: dict[str, dict[str, int]] = {}
-    for left, right, pair in _PAIRS:
-        exact_count = 0
-        if mode != "normalized":
-            for _digest_key, source, target in _ordered_overlap(
-                indexes[left].exact, indexes[right].exact
-            ):
-                exact_count += 1
-                _add_example(examples, max_examples, pair, "exact", source, target)
-        normalized_count = 0
-        if normalized:
-            for source, target in _iter_normalized_overlap(
-                indexes[left], indexes[right], skip_exact=mode == "both"
-            ):
-                normalized_count += 1
-                _add_example(examples, max_examples, pair, "normalized", source, target)
-        pair_counts[pair] = {
-            "exact": exact_count,
-            "normalized": normalized_count,
-            "total": exact_count + normalized_count,
+        pair_counts: dict[str, dict[str, int]] = {}
+        for left, right, pair in _PAIRS:
+            pair_counts[pair] = _count_matches(
+                indexes[left],
+                indexes[right],
+                pair,
+                examples,
+                max_examples,
+                mode=mode,
+                near_duplicate=near_duplicate,
+                near_threshold=near_threshold,
+            )
+
+        benchmark: dict[str, Any] | None = None
+        if benchmark_index is not None:
+            benchmark_examples: list[dict[str, Any]] = []
+            for local_path, repo_path in benchmarks:
+                if not _is_supported(repo_path):
+                    skipped.append({"path": repo_path, "reason": "skipped unsupported benchmark file type"})
+                    continue
+                notes = _read_records(local_path, repo_path, [benchmark_index], normalized=normalized)
+                skipped.extend({"path": repo_path, "reason": note} for note in notes)
+            source = indexes["train"] if has_train else fallback
+            if source is not None:
+                benchmark = {
+                    "files": [repo_path for _, repo_path in benchmarks],
+                    "records": benchmark_index.records,
+                    "examples": benchmark_examples,
+                }
+                benchmark.update(
+                    _count_matches(
+                        source,
+                        benchmark_index,
+                        "train_benchmark",
+                        benchmark_examples,
+                        max_examples,
+                        mode=mode,
+                        near_duplicate=near_duplicate,
+                        near_threshold=near_threshold,
+                    )
+                )
+
+        total_leaked = sum(counts["total"] for counts in pair_counts.values())
+        benchmark_total = int(benchmark["total"]) if benchmark is not None else 0
+        eval_records = indexes["val"].records + indexes["test"].records
+        return {
+            "mode": mode,
+            "splits": {
+                split: {
+                    "files": indexes[split].files,
+                    "records": indexes[split].records,
+                    "uniqueExact": indexes[split].count_exact(),
+                }
+                for split in SPLITS
+            },
+            "pairCounts": pair_counts,
+            "totalLeakedRecords": total_leaked,
+            "leakageRatio": min(1.0, round(total_leaked / eval_records, 4)) if eval_records else 0.0,
+            "examples": examples,
+            "skippedFiles": skipped,
+            "hasLeakage": total_leaked > 0 or benchmark_total > 0,
+            "nearDuplicate": bool(near_duplicate),
+            "nearThreshold": near_threshold,
+            "spilledToDisk": any(
+                index.spilled for index in (fallback, benchmark_index, *indexes.values())
+                if index is not None
+            ),
+            "benchmark": benchmark,
         }
+    finally:
+        for index in (fallback, benchmark_index, *indexes.values()):
+            if index is not None:
+                index.close()
 
-    total_leaked = sum(counts["total"] for counts in pair_counts.values())
-    eval_records = indexes["val"].records + indexes["test"].records
-    return {
-        "mode": mode,
-        "splits": {
-            split: {
-                "files": indexes[split].files,
-                "records": indexes[split].records,
-                "uniqueExact": len(indexes[split].exact),
-            }
-            for split in SPLITS
-        },
-        "pairCounts": pair_counts,
-        "totalLeakedRecords": total_leaked,
-        "leakageRatio": min(1.0, round(total_leaked / eval_records, 4)) if eval_records else 0.0,
-        "examples": examples,
-        "skippedFiles": skipped,
-        "hasLeakage": total_leaked > 0,
-    }
+
+def collect_benchmark_files(target: Path) -> list[tuple[Path, str]]:
+    """Collect supported benchmark data files from a single file or a directory (symlinks rejected)."""
+
+    if target.is_dir():
+        return [(local_path, repo_path) for local_path, repo_path in snapshot.iter_files(target) if _is_supported(repo_path)]
+    if not _is_supported(target.name):
+        die(f"Unsupported benchmark file type {target.name!r}: expected one of {', '.join(_SUPPORTED_SUFFIXES)}.", error=UsageError)
+    return [(snapshot.validate_local_upload_file(target), target.name)]
+
+
+def _counts_message(counts: dict[str, Any]) -> str:
+    near = int(counts.get("near", 0) or 0)
+    message = (
+        f"{int(counts.get('exact', 0))} exact, {int(counts.get('normalized', 0))} normalized"
+        f"{f', {near} near' if near > 0 else ''}"
+    )
+    return f"{message} ({int(counts.get('total', 0))} total)"
 
 
 def _example_references(examples: Iterable[Any], pair: str, limit: int = 3) -> list[dict[str, Any]]:
@@ -392,8 +907,20 @@ def _example_references(examples: Iterable[Any], pair: str, limit: int = 3) -> l
     return selected
 
 
+def _format_references(pair_examples: list[dict[str, Any]]) -> str:
+    return "; ".join(
+        f"{example['sourcePath']}:{example['sourceLine']} -> "
+        f"{example['targetPath']}:{example['targetLine']}"
+        for example in pair_examples
+    )
+
+
 def leakage_to_findings(report: dict[str, Any]) -> list[models.HealthFinding]:
-    """Convert a leakage report into findings: ``train``/``test`` leaks are errors, the rest warnings."""
+    """Convert a leakage report into findings: ``train``/``test`` leaks are errors, the rest warnings.
+
+    Benchmark contamination (``benchmark["total"] > 0``) is always an error with code
+    ``benchmark_contamination``.
+    """
 
     pair_counts = report.get("pairCounts")
     counts_by_pair: dict[str, Any] = pair_counts if isinstance(pair_counts, dict) else {}
@@ -409,22 +936,34 @@ def leakage_to_findings(report: dict[str, Any]) -> list[models.HealthFinding]:
         if total <= 0:
             continue
         pair_examples = _example_references(examples, pair)
-        message = (
-            f"cross-split leakage between {label}: {int(counts.get('exact', 0))} exact, "
-            f"{int(counts.get('normalized', 0))} normalized ({total} total)"
-        )
+        message = f"cross-split leakage between {label}: {_counts_message(counts)}"
         if pair_examples:
-            references = "; ".join(
-                f"{example['sourcePath']}:{example['sourceLine']} -> "
-                f"{example['targetPath']}:{example['targetLine']}"
-                for example in pair_examples
-            )
-            message = f"{message}. Examples: {references}"
+            message = f"{message}. Examples: {_format_references(pair_examples)}"
         findings.append(
             models.HealthFinding(
                 path=str(pair_examples[0]["sourcePath"]) if pair_examples else pair,
                 severity=severity,
                 code=FINDING_CODE,
+                message=message,
+            )
+        )
+
+    benchmark = report.get("benchmark")
+    if isinstance(benchmark, dict) and int(benchmark.get("total", 0) or 0) > 0:
+        raw_benchmark_examples = benchmark.get("examples")
+        benchmark_examples = [
+            example
+            for example in (raw_benchmark_examples if isinstance(raw_benchmark_examples, list) else [])
+            if isinstance(example, dict)
+        ]
+        message = f"benchmark contamination: {_counts_message(benchmark)}"
+        if benchmark_examples:
+            message = f"{message}. Examples: {_format_references(benchmark_examples[:3])}"
+        findings.append(
+            models.HealthFinding(
+                path=str(benchmark_examples[0]["sourcePath"]) if benchmark_examples else "benchmark",
+                severity="error",
+                code=BENCHMARK_FINDING_CODE,
                 message=message,
             )
         )

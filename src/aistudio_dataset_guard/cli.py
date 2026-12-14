@@ -719,6 +719,26 @@ def _cmd_check(rest: list[str]) -> None:
         action="store_true",
         help="Detect exact and normalized train/val/test cross-split data leakage",
     )
+    parser.add_argument(
+        "--near-leakage",
+        action="store_true",
+        help="Also detect near-duplicate cross-split leakage using 64-bit SimHash + LSH",
+    )
+    parser.add_argument(
+        "--near-threshold",
+        type=int,
+        default=3,
+        help="Maximum SimHash Hamming distance (0-8) for --near-leakage (default: 3)",
+    )
+    parser.add_argument(
+        "--benchmark",
+        help="Local benchmark file or directory to check for training set contamination",
+    )
+    parser.add_argument(
+        "--check-quality",
+        action="store_true",
+        help="Run streaming quality degradation probes (extreme length, empty/refusal drift, DPO bias, prompt collapse)",
+    )
     parser.add_argument("--sarif", help="Write SARIF 2.1.0 report to this path for GitHub Code Scanning")
     parser.add_argument("--fail-on-warning", action="store_true", help="Treat warnings as preflight failures (exit 10)")
     parser.add_argument("--format", choices=("tab", "table"), default="tab")
@@ -742,6 +762,13 @@ def _cmd_check(rest: list[str]) -> None:
         inspect_kwargs["check_media"] = True
     if args.check_leakage:
         inspect_kwargs["check_leakage"] = True
+    if args.near_leakage:
+        inspect_kwargs["near_leakage"] = True
+        inspect_kwargs["near_threshold"] = args.near_threshold
+    if args.benchmark:
+        inspect_kwargs["benchmark"] = Path(args.benchmark)
+    if args.check_quality:
+        inspect_kwargs["check_quality"] = True
     local_findings = inspector.inspect_local_files(files, **inspect_kwargs)
     findings: list[tuple[str, str]] = []
     warnings: list[tuple[str, str]] = []
@@ -1792,6 +1819,26 @@ def _cmd_audit(rest: list[str]) -> None:
         help="Detect exact and normalized train/val/test cross-split data leakage",
     )
     parser.add_argument(
+        "--near-leakage",
+        action="store_true",
+        help="Also detect near-duplicate cross-split leakage using 64-bit SimHash + LSH",
+    )
+    parser.add_argument(
+        "--near-threshold",
+        type=int,
+        default=3,
+        help="Maximum SimHash Hamming distance (0-8) for --near-leakage (default: 3)",
+    )
+    parser.add_argument(
+        "--benchmark",
+        help="Local benchmark file or directory to check for training set contamination",
+    )
+    parser.add_argument(
+        "--check-quality",
+        action="store_true",
+        help="Run streaming quality degradation probes (extreme length, empty/refusal drift, DPO bias, prompt collapse)",
+    )
+    parser.add_argument(
         "--baseline-report",
         help="Compare against a baseline `audit --json` report as an incremental regression gate",
     )
@@ -1822,6 +1869,13 @@ def _cmd_audit(rest: list[str]) -> None:
         audit_kwargs["check_media"] = True
     if args.check_leakage:
         audit_kwargs["check_leakage"] = True
+    if args.near_leakage:
+        audit_kwargs["near_leakage"] = True
+        audit_kwargs["near_threshold"] = args.near_threshold
+    if args.benchmark:
+        audit_kwargs["benchmark"] = Path(args.benchmark)
+    if args.check_quality:
+        audit_kwargs["check_quality"] = True
     audit = pipeline.compute_readiness_audit(files, **audit_kwargs)
     reg_result: dict[str, Any] | None = None
     if args.baseline_report:
@@ -1904,6 +1958,26 @@ def _cmd_pipeline(rest: list[str]) -> None:
         action="store_true",
         help="Detect exact and normalized train/val/test cross-split data leakage during check/audit steps",
     )
+    parser.add_argument(
+        "--near-leakage",
+        action="store_true",
+        help="Also detect near-duplicate cross-split leakage using 64-bit SimHash + LSH during check/audit steps",
+    )
+    parser.add_argument(
+        "--near-threshold",
+        type=int,
+        default=3,
+        help="Maximum SimHash Hamming distance (0-8) for --near-leakage (default: 3)",
+    )
+    parser.add_argument(
+        "--benchmark",
+        help="Local benchmark file or directory to check for training set contamination during check/audit steps",
+    )
+    parser.add_argument(
+        "--check-quality",
+        action="store_true",
+        help="Run streaming quality degradation probes during check/audit steps",
+    )
     parser.add_argument("--exclude", action="append", default=[])
     parser.add_argument("--format", choices=("tab", "table"), default="tab")
     parser.add_argument("--json", action="store_true", help="Emit one JSON report on stdout")
@@ -1922,6 +1996,13 @@ def _cmd_pipeline(rest: list[str]) -> None:
         pipeline_kwargs["check_media"] = True
     if args.check_leakage:
         pipeline_kwargs["check_leakage"] = True
+    if args.near_leakage:
+        pipeline_kwargs["near_leakage"] = True
+        pipeline_kwargs["near_threshold"] = args.near_threshold
+    if args.benchmark:
+        pipeline_kwargs["benchmark"] = Path(args.benchmark)
+    if args.check_quality:
+        pipeline_kwargs["check_quality"] = True
     res = pipeline.run_local_pipeline(
         Path(args.path),
         files,

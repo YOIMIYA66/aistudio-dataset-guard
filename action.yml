@@ -29,6 +29,18 @@ inputs:
     description: Enable train/val/test cross-split data leakage detection when supported.
     required: false
     default: 'false'
+  near-leakage:
+    description: Enable SimHash near-duplicate cross-split leakage detection when supported.
+    required: false
+    default: 'false'
+  benchmark:
+    description: Optional local benchmark file or directory to check for training set contamination.
+    required: false
+    default: ''
+  check-quality:
+    description: Enable streaming quality degradation probes (length, refusals, DPO bias, collapse).
+    required: false
+    default: 'false'
   parquet:
     description: Install the optional [parquet] extra (pyarrow).
     required: false
@@ -139,6 +151,9 @@ runs:
         GUARD_SCHEMA: ${{ inputs.schema }}
         GUARD_CHECK_MEDIA: ${{ inputs.check-media }}
         GUARD_CHECK_LEAKAGE: ${{ inputs.check-leakage }}
+        GUARD_NEAR_LEAKAGE: ${{ inputs.near-leakage }}
+        GUARD_BENCHMARK: ${{ inputs.benchmark }}
+        GUARD_CHECK_QUALITY: ${{ inputs.check-quality }}
         GUARD_BASELINE: ${{ inputs.baseline }}
         GUARD_BASELINE_AUDIT: ${{ inputs.baseline-audit }}
         GUARD_MAX_SCORE_DROP: ${{ inputs.max-score-drop }}
@@ -170,6 +185,15 @@ runs:
         fi
         if [[ "${GUARD_CHECK_LEAKAGE}" == "true" ]] && grep -q -- "--check-leakage" <<< "${audit_help}"; then
           capability_args+=(--check-leakage)
+        fi
+        if [[ "${GUARD_NEAR_LEAKAGE}" == "true" ]] && grep -q -- "--near-leakage" <<< "${audit_help}"; then
+          capability_args+=(--near-leakage)
+        fi
+        if [[ -n "${GUARD_BENCHMARK}" ]] && grep -q -- "--benchmark" <<< "${audit_help}"; then
+          capability_args+=(--benchmark "${GUARD_BENCHMARK}")
+        fi
+        if [[ "${GUARD_CHECK_QUALITY}" == "true" ]] && grep -q -- "--check-quality" <<< "${audit_help}"; then
+          capability_args+=(--check-quality)
         fi
         if [[ -n "${GUARD_BASELINE_AUDIT}" ]] && grep -q -- "--baseline-report" <<< "${audit_help}"; then
           capability_args+=(--baseline-report "${GUARD_BASELINE_AUDIT}" --max-score-drop "${GUARD_MAX_SCORE_DROP}")
