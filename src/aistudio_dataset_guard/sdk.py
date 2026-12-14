@@ -108,6 +108,10 @@ class GuardClient:
         schema: str | None = None,
         check_media: bool = False,
         check_leakage: bool = False,
+        near_leakage: bool = False,
+        near_threshold: int = 3,
+        benchmark: str | Path | None = None,
+        check_quality: bool = False,
     ) -> list[models.HealthFinding]:
         """Run local (and optionally remote) preflight checks and return findings."""
 
@@ -119,6 +123,13 @@ class GuardClient:
             inspect_kwargs["check_media"] = True
         if check_leakage:
             inspect_kwargs["check_leakage"] = True
+        if near_leakage:
+            inspect_kwargs["near_leakage"] = True
+            inspect_kwargs["near_threshold"] = near_threshold
+        if benchmark is not None:
+            inspect_kwargs["benchmark"] = Path(benchmark)
+        if check_quality:
+            inspect_kwargs["check_quality"] = True
         findings = inspector.inspect_local_files(files, **inspect_kwargs)
         if not remote:
             return findings
@@ -519,6 +530,10 @@ class GuardClient:
         schema: str | None = None,
         check_media: bool = False,
         check_leakage: bool = False,
+        near_leakage: bool = False,
+        near_threshold: int = 3,
+        benchmark: str | Path | None = None,
+        check_quality: bool = False,
         baseline_report: str | Path | dict[str, Any] | None = None,
         max_score_drop: int = 0,
     ) -> dict[str, Any]:
@@ -532,6 +547,13 @@ class GuardClient:
             audit_kwargs["check_media"] = True
         if check_leakage:
             audit_kwargs["check_leakage"] = True
+        if near_leakage:
+            audit_kwargs["near_leakage"] = True
+            audit_kwargs["near_threshold"] = near_threshold
+        if benchmark is not None:
+            audit_kwargs["benchmark"] = Path(benchmark)
+        if check_quality:
+            audit_kwargs["check_quality"] = True
         result = pipeline.compute_readiness_audit(files, **audit_kwargs)
         if baseline_report is not None:
             from . import regression
@@ -555,17 +577,54 @@ class GuardClient:
         mode: str = "both",
         max_examples: int = 20,
         split_overrides: dict[str, str] | None = None,
+        near_duplicate: bool = False,
+        near_threshold: int = 3,
+        benchmark: str | Path | None = None,
+        max_memory_records: int = 200_000,
     ) -> dict[str, Any]:
-        """Detect exact and normalized cross-split leakage across train/val/test files."""
+        """Detect exact, normalized, and optional near-duplicate cross-split leakage and benchmark contamination."""
 
         from . import leakage
 
         files = self._collect(path)
+        benchmark_files = (
+            leakage.collect_benchmark_files(Path(benchmark)) if benchmark is not None else None
+        )
         return leakage.detect_split_leakage(
             files,
             mode=mode,
             max_examples=max_examples,
             split_overrides=split_overrides,
+            near_duplicate=near_duplicate,
+            near_threshold=near_threshold,
+            benchmark_files=benchmark_files,
+            max_memory_records=max_memory_records,
+        )
+
+    def analyze_quality(
+        self,
+        path: str | Path,
+        *,
+        max_record_chars: int = 32_768,
+        min_response_chars: int = 2,
+        max_refusal_ratio: float = 0.15,
+        max_dpo_length_ratio: float = 4.0,
+        min_dpo_pairs_for_bias: int = 5,
+        max_findings_per_file: int = 25,
+    ) -> dict[str, Any]:
+        """Run streaming dataset quality degradation probes (length outliers, refusals, DPO bias, collapse)."""
+
+        from . import quality
+
+        files = self._collect(path)
+        return quality.analyze_dataset_quality(
+            files,
+            max_record_chars=max_record_chars,
+            min_response_chars=min_response_chars,
+            max_refusal_ratio=max_refusal_ratio,
+            max_dpo_length_ratio=max_dpo_length_ratio,
+            min_dpo_pairs_for_bias=min_dpo_pairs_for_bias,
+            max_findings_per_file=max_findings_per_file,
         )
 
     def run_pipeline(
@@ -577,6 +636,10 @@ class GuardClient:
         schema: str | None = None,
         check_media: bool = False,
         check_leakage: bool = False,
+        near_leakage: bool = False,
+        near_threshold: int = 3,
+        benchmark: str | Path | None = None,
+        check_quality: bool = False,
     ) -> dict[str, Any]:
         """Run a declarative local dataset preparation pipeline."""
 
@@ -588,6 +651,13 @@ class GuardClient:
             pipeline_kwargs["check_media"] = True
         if check_leakage:
             pipeline_kwargs["check_leakage"] = True
+        if near_leakage:
+            pipeline_kwargs["near_leakage"] = True
+            pipeline_kwargs["near_threshold"] = near_threshold
+        if benchmark is not None:
+            pipeline_kwargs["benchmark"] = Path(benchmark)
+        if check_quality:
+            pipeline_kwargs["check_quality"] = True
         return pipeline.run_local_pipeline(
             Path(local_dir),
             files,

@@ -239,8 +239,26 @@ def render_pr_comment(
         f"{_as_int(counts.get('healthWarnings'))} |",
         f"| Secret Errors / PII Warnings | {_as_int(counts.get('secretErrors'))} / "
         f"{_as_int(counts.get('piiWarnings'))} |",
-        "",
     ]
+    leakage_info = _as_dict(audit.get("leakage"))
+    if leakage_info:
+        bench_info = _as_dict(leakage_info.get("benchmark"))
+        leak_total = _as_int(leakage_info.get("totalLeakedRecords"))
+        if bench_info:
+            lines.append(
+                f"| Cross-Split / Benchmark Leaks | {leak_total} / {_as_int(bench_info.get('total'))} |"
+            )
+        else:
+            lines.append(f"| Cross-Split Leaks | {leak_total} |")
+    quality_info = _as_dict(audit.get("quality"))
+    if quality_info:
+        lines.append(
+            f"| Quality Probes (Extreme / Empty / Refusals) | "
+            f"{_as_int(quality_info.get('extremeLengthCount'))} / "
+            f"{_as_int(quality_info.get('emptyResponseCount'))} / "
+            f"{_as_int(quality_info.get('refusalCount'))} |"
+        )
+    lines.append("")
     lines.extend(_render_findings(findings, max_findings))
 
     if diff_payload is not None:

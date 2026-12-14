@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import csv
+import gzip
 import hashlib
 import io
 import json
@@ -11,9 +12,10 @@ import os
 import random
 import re
 import tempfile
-from collections.abc import Generator
+import zlib
+from collections.abc import Generator, Iterator
 from pathlib import Path
-from typing import IO, Any
+from typing import IO, Any, cast
 
 from . import config, parquet_io, snapshot
 from .exceptions import UsageError, die
@@ -21,8 +23,94 @@ from .inspector import open_bound_file
 
 SUPPORTED_TARGETS = frozenset({"jsonl", "csv", "tsv", "openai", "sharegpt", "parquet"})
 
+MAX_GZIP_DECOMPRESSED_BYTES = 512 * 1024 * 1024  # matches archives.DEFAULT_MAX_DECOMPRESSED_BYTES
+_GZIP_STREAM_ERRORS = (gzip.BadGzipFile, EOFError, OSError, zlib.error)
+_STREAM_CHUNK_BYTES = 64 * 1024
+_MAX_LINE_BYTES = 16 * 1024 * 1024
+
 
 config.ensure_csv_field_size_limit()
+
+
+def _is_jsonl_gz(path: Path) -> bool:
+    """Return True for gzip-compressed JSONL paths (``.jsonl.gz``, case-insensitive)."""
+
+    return path.name.lower().endswith(".jsonl.gz")
+
+
+def _iter_gzip_chunks(local_path: Path) -> Generator[bytes, None, None]:
+    """Stream-decompress a bound ``.jsonl.gz`` file under the bomb cap and corruption guard."""
+
+    total = 0
+    try:
+        with open_bound_file(local_path, lambda: local_path.open("rb")) as handle:
+            with gzip.GzipFile(filename="", fileobj=handle, mode="rb") as stream:
+                while True:
+                    chunk = stream.read(_STREAM_CHUNK_BYTES)
+                    if not chunk:
+                        return
+                    total += len(chunk)
+                    if total > MAX_GZIP_DECOMPRESSED_BYTES:
+                        die(
+                            f"Decompressed size of {local_path.name} exceeds the "
+                            f"{MAX_GZIP_DECOMPRESSED_BYTES} byte safety budget.",
+                            error=UsageError,
+                        )
+                    yield chunk
+    except _GZIP_STREAM_ERRORS as exc:
+        die(f"Corrupt or truncated gzip stream {local_path.name}: {exc}", error=UsageError)
+
+
+def _iter_gzip_lines(local_path: Path) -> Generator[bytes, None, None]:
+    """Yield newline-stripped records from a gzip stream in O(1) content memory."""
+
+    pending = b""
+    for chunk in _iter_gzip_chunks(local_path):
+        if len(pending) >= _MAX_LINE_BYTES:
+            yield pending
+            pending = b""
+        *lines, pending = (pending + chunk).split(b"\n")
+        yield from lines
+    if pending:
+        yield pending
+
+
+def _iter_gzip_record_lines(local_path: Path) -> Generator[bytes, None, None]:
+    """Yield CR/LF-normalized, non-blank JSONL records from a gzip stream (no trailing newline)."""
+
+    for physical in _iter_gzip_lines(local_path):
+        for line in physical.replace(b"\r", b"\n").splitlines():
+            if line.strip():
+                yield line
+
+
+@contextlib.contextmanager
+def _atomic_output(output_path: Path, *, gzip_output: bool) -> Iterator[IO[bytes]]:
+    """Write to a sibling temp file and atomically commit, optionally as deterministic gzip."""
+
+    handle = tempfile.NamedTemporaryFile(
+        mode="wb",
+        dir=output_path.parent,
+        prefix=f".{output_path.name}.",
+        suffix=".tmp",
+        delete=False,
+    )
+    tmp_path = Path(handle.name)
+    committed = False
+    try:
+        if gzip_output:
+            with gzip.GzipFile(filename="", fileobj=handle, mode="wb", mtime=0) as stream:
+                yield cast("IO[bytes]", stream)
+        else:
+            yield handle
+        handle.close()
+        os.replace(tmp_path, output_path)
+        committed = True
+    finally:
+        if not committed:
+            with contextlib.suppress(OSError):
+                handle.close()
+            tmp_path.unlink(missing_ok=True)
 
 
 def _csv_row_bytes(row: list[str], delimiter: str) -> bytes:
@@ -35,6 +123,29 @@ def _iter_records(input_path: Path) -> Generator[dict[str, Any], None, None]:
     """Yield input records one at a time so conversions run in O(1) memory."""
 
     suffix = input_path.suffix.lower()
+    if _is_jsonl_gz(input_path):
+        for idx, raw in enumerate(_iter_gzip_lines(input_path), start=1):
+            try:
+                text = raw.decode("utf-8-sig")
+            except UnicodeDecodeError as exc:
+                die(f"Input file {input_path.name} is not valid UTF-8: {exc}", error=UsageError)
+            stripped = text.strip()
+            if not stripped:
+                continue
+            try:
+                obj = json.loads(stripped)
+            except json.JSONDecodeError as exc:
+                die(
+                    f"Invalid JSONL at line {idx} of {input_path.name}: {exc}",
+                    error=UsageError,
+                )
+            if not isinstance(obj, dict):
+                die(
+                    f"Expected JSON object at line {idx} of {input_path.name}.",
+                    error=UsageError,
+                )
+            yield obj
+        return
     if suffix == ".jsonl":
         try:
             with open_bound_file(
@@ -92,7 +203,8 @@ def _iter_records(input_path: Path) -> Generator[dict[str, Any], None, None]:
         yield from parquet_io.iter_parquet_records(input_path)
         return
     die(
-        f"Unsupported input format: {input_path.name} (supported: .jsonl, .json, .csv, .tsv, .parquet).",
+        f"Unsupported input format: {input_path.name} "
+        f"(supported: .jsonl, .jsonl.gz, .json, .csv, .tsv, .parquet).",
         error=UsageError,
     )
 
@@ -212,40 +324,41 @@ def convert_dataset_file(
         )
     if fmt == "parquet":
         parquet_io.require_pyarrow()
+    output_is_gz = _is_jsonl_gz(resolved_out)
+    if output_is_gz and fmt not in {"jsonl", "openai", "sharegpt"}:
+        die(
+            f"Cannot write {fmt} output to a .jsonl.gz path: {resolved_out.name}. "
+            f"Use a matching suffix (.csv/.tsv/.parquet) instead.",
+            error=UsageError,
+        )
     resolved_out.parent.mkdir(parents=True, exist_ok=True)
 
     record_count = 0
-    tmp_path: Path | None = None
-    try:
-        if fmt == "parquet":
+    bytes_written = 0
+    if fmt == "parquet":
+        tmp_path: Path | None = None
+        try:
             fd, tmp_name = tempfile.mkstemp(
                 dir=resolved_out.parent, prefix=f".{resolved_out.name}.", suffix=".tmp"
             )
             os.close(fd)
             tmp_path = Path(tmp_name)
             record_count = parquet_io.write_parquet_records(tmp_path, _iter_records(resolved_in))
-        else:
-            with tempfile.NamedTemporaryFile(
-                mode="wb",
-                dir=resolved_out.parent,
-                prefix=f".{resolved_out.name}.",
-                suffix=".tmp",
-                delete=False,
-            ) as dst:
-                tmp_path = Path(dst.name)
-                if fmt in {"jsonl", "openai", "sharegpt"}:
-                    record_count = _write_line_records(dst, resolved_in, fmt)
-                else:
-                    record_count = _write_tabular_records(
-                        dst, resolved_in, "\t" if fmt == "tsv" else ","
-                    )
-        assert tmp_path is not None
-        bytes_written = tmp_path.stat().st_size
-        os.replace(tmp_path, resolved_out)
-        tmp_path = None
-    finally:
-        if tmp_path is not None:
-            tmp_path.unlink(missing_ok=True)
+            bytes_written = tmp_path.stat().st_size
+            os.replace(tmp_path, resolved_out)
+            tmp_path = None
+        finally:
+            if tmp_path is not None:
+                tmp_path.unlink(missing_ok=True)
+    else:
+        with _atomic_output(resolved_out, gzip_output=output_is_gz) as dst:
+            if fmt in {"jsonl", "openai", "sharegpt"}:
+                record_count = _write_line_records(dst, resolved_in, fmt)
+            else:
+                record_count = _write_tabular_records(
+                    dst, resolved_in, "\t" if fmt == "tsv" else ","
+                )
+        bytes_written = resolved_out.stat().st_size
     return {
         "input": str(resolved_in),
         "output": str(resolved_out),
@@ -253,6 +366,14 @@ def convert_dataset_file(
         "records": record_count,
         "bytes": bytes_written,
     }
+
+
+def _default_val_path(output_path: Path, in_suffix: str, input_is_gz: bool) -> Path:
+    if _is_jsonl_gz(output_path):
+        base = output_path.name[: -len(".jsonl.gz")]
+        return output_path.with_name(f"{base}_val.jsonl.gz")
+    ext = ".jsonl" if input_is_gz else in_suffix
+    return output_path.with_name(f"{output_path.stem}_val{ext}")
 
 
 def sample_dataset_file(
@@ -266,13 +387,15 @@ def sample_dataset_file(
     val_ratio: float | None = None,
     force: bool = False,
 ) -> dict[str, Any]:
-    """Deterministically sample (or train/val split) a .jsonl, .csv, or .tsv file."""
+    """Deterministically sample (or train/val split) a .jsonl, .jsonl.gz, .csv, or .tsv file."""
 
     resolved_in = snapshot.validate_local_upload_file(input_path)
     suffix = resolved_in.suffix.lower()
-    if suffix not in {".jsonl", ".csv", ".tsv"}:
+    input_is_gz = _is_jsonl_gz(resolved_in)
+    if not input_is_gz and suffix not in {".jsonl", ".csv", ".tsv"}:
         die(
-            f"Unsupported format for sample: {resolved_in.name} (supported: .jsonl, .csv, .tsv).",
+            f"Unsupported format for sample: {resolved_in.name} "
+            f"(supported: .jsonl, .jsonl.gz, .csv, .tsv).",
             error=UsageError,
         )
     if n is not None and n <= 0:
@@ -291,7 +414,7 @@ def sample_dataset_file(
         die(f"Refusing to overwrite existing file: {resolved_out}. Pass --force.", error=UsageError)
     resolved_out.parent.mkdir(parents=True, exist_ok=True)
 
-    is_tabular = suffix in {".csv", ".tsv"}
+    is_tabular = not input_is_gz and suffix in {".csv", ".tsv"}
     delimiter = "\t" if suffix == ".tsv" else ","
     header: bytes | None = None
     total_records = 0
@@ -307,6 +430,8 @@ def sample_dataset_file(
                     total_records = sum(1 for row in rows if row)
         except (UnicodeDecodeError, csv.Error) as exc:
             die(f"Malformed tabular file {resolved_in.name}: {exc}", error=UsageError)
+    elif input_is_gz:
+        total_records = sum(1 for _ in _iter_gzip_record_lines(resolved_in))
     else:
         with open_bound_file(resolved_in, lambda: resolved_in.open("rb")) as handle:
             for raw_line in handle:
@@ -329,7 +454,7 @@ def sample_dataset_file(
         resolved_val = (
             val_output.resolve()
             if val_output is not None
-            else resolved_out.with_name(f"{resolved_out.stem}_val{suffix}")
+            else _default_val_path(resolved_out, suffix, input_is_gz)
         )
         if resolved_val.exists() and not force:
             die(f"Refusing to overwrite existing val file: {resolved_val}. Pass --force.", error=UsageError)
@@ -338,97 +463,79 @@ def sample_dataset_file(
         target_k = n if n is not None else max(1, int(round(total_records * (ratio or 1.0))))
         chosen_set = set(indices[: min(target_k, total_records)])
 
-    tmp_out: Path | None = None
-    tmp_val: Path | None = None
     written_records = 0
     val_written = 0
-    try:
-        with contextlib.ExitStack() as stack:
-            out_dst = stack.enter_context(
-                tempfile.NamedTemporaryFile(
-                    mode="wb",
-                    dir=resolved_out.parent,
-                    prefix=f".{resolved_out.name}.",
-                    suffix=".tmp",
-                    delete=False,
-                )
+    with contextlib.ExitStack() as stack:
+        out_dst = stack.enter_context(
+            _atomic_output(resolved_out, gzip_output=_is_jsonl_gz(resolved_out))
+        )
+        val_dst: IO[bytes] | None = None
+        if resolved_val is not None:
+            val_dst = stack.enter_context(
+                _atomic_output(resolved_val, gzip_output=_is_jsonl_gz(resolved_val))
             )
-            tmp_out = Path(out_dst.name)
-            val_dst: IO[bytes] | None = None
-            if resolved_val is not None:
-                val_dst = stack.enter_context(
-                    tempfile.NamedTemporaryFile(
-                        mode="wb",
-                        dir=resolved_val.parent,
-                        prefix=f".{resolved_val.name}.",
-                        suffix=".tmp",
-                        delete=False,
-                    )
-                )
-                tmp_val = Path(val_dst.name)
-            if header is not None:
-                out_dst.write(header)
-                if val_dst is not None:
-                    val_dst.write(header)
+        if header is not None:
+            out_dst.write(header)
+            if val_dst is not None:
+                val_dst.write(header)
 
-            record_index = 0
-            if is_tabular:
-                try:
-                    with open_bound_file(
-                        resolved_in,
-                        lambda: resolved_in.open("r", encoding="utf-8-sig", newline=""),
-                    ) as handle:
-                        rows = csv.reader(handle, delimiter=delimiter)
-                        next(rows, None)
-                        for row in rows:
-                            if not row:
-                                continue
-                            encoded = _csv_row_bytes(row, delimiter)
-                            if val_dst is not None:
-                                if record_index in val_idx:
-                                    val_dst.write(encoded)
-                                    val_written += 1
-                                else:
-                                    out_dst.write(encoded)
-                                    written_records += 1
-                            elif record_index in chosen_set:
+        record_index = 0
+        if is_tabular:
+            try:
+                with open_bound_file(
+                    resolved_in,
+                    lambda: resolved_in.open("r", encoding="utf-8-sig", newline=""),
+                ) as handle:
+                    rows = csv.reader(handle, delimiter=delimiter)
+                    next(rows, None)
+                    for row in rows:
+                        if not row:
+                            continue
+                        encoded = _csv_row_bytes(row, delimiter)
+                        if val_dst is not None:
+                            if record_index in val_idx:
+                                val_dst.write(encoded)
+                                val_written += 1
+                            else:
                                 out_dst.write(encoded)
                                 written_records += 1
-                            record_index += 1
-                except (UnicodeDecodeError, csv.Error) as exc:
-                    die(f"Malformed tabular file {resolved_in.name}: {exc}", error=UsageError)
-            else:
-                with open_bound_file(resolved_in, lambda: resolved_in.open("rb")) as handle:
-                    for raw_line in handle:
-                        normalized = raw_line.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
-                        for line in normalized.splitlines():
-                            if not line.strip():
-                                continue
-                            if val_dst is not None:
-                                if record_index in val_idx:
-                                    val_dst.write(line + b"\n")
-                                    val_written += 1
-                                else:
-                                    out_dst.write(line + b"\n")
-                                    written_records += 1
-                            elif record_index in chosen_set:
+                        elif record_index in chosen_set:
+                            out_dst.write(encoded)
+                            written_records += 1
+                        record_index += 1
+            except (UnicodeDecodeError, csv.Error) as exc:
+                die(f"Malformed tabular file {resolved_in.name}: {exc}", error=UsageError)
+        elif input_is_gz:
+            for line in _iter_gzip_record_lines(resolved_in):
+                if val_dst is not None:
+                    if record_index in val_idx:
+                        val_dst.write(line + b"\n")
+                        val_written += 1
+                    else:
+                        out_dst.write(line + b"\n")
+                        written_records += 1
+                elif record_index in chosen_set:
+                    out_dst.write(line + b"\n")
+                    written_records += 1
+                record_index += 1
+        else:
+            with open_bound_file(resolved_in, lambda: resolved_in.open("rb")) as handle:
+                for raw_line in handle:
+                    normalized = raw_line.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+                    for line in normalized.splitlines():
+                        if not line.strip():
+                            continue
+                        if val_dst is not None:
+                            if record_index in val_idx:
+                                val_dst.write(line + b"\n")
+                                val_written += 1
+                            else:
                                 out_dst.write(line + b"\n")
                                 written_records += 1
-                            record_index += 1
-            out_dst.flush()
-            if val_dst is not None:
-                val_dst.flush()
-        if tmp_val is not None and resolved_val is not None:
-            os.replace(tmp_val, resolved_val)
-            tmp_val = None
-        assert tmp_out is not None
-        os.replace(tmp_out, resolved_out)
-        tmp_out = None
-    finally:
-        if tmp_out is not None:
-            tmp_out.unlink(missing_ok=True)
-        if tmp_val is not None:
-            tmp_val.unlink(missing_ok=True)
+                        elif record_index in chosen_set:
+                            out_dst.write(line + b"\n")
+                            written_records += 1
+                        record_index += 1
 
     return {
         "input": str(resolved_in),
@@ -474,15 +581,21 @@ def filter_jsonl_file(
     min_chars: int | None = None,
     max_chars: int | None = None,
     require_keys: list[str] | None = None,
+    dedupe_exact: bool = False,
     dedupe_normalized: bool = False,
     drop_invalid: bool = True,
+    rejected_output_path: Path | None = None,
     force: bool = False,
 ) -> dict[str, Any]:
-    """Stream-filter a JSONL LLM corpus atomically by validity, schema keys, length, and normalized dedupe."""
+    """Stream-filter a JSONL/.jsonl.gz corpus atomically by validity, schema keys, length, and dedupe."""
 
     resolved_in = snapshot.validate_local_upload_file(input_path)
-    if resolved_in.suffix.lower() != ".jsonl":
-        die(f"filter only supports .jsonl files, got: {resolved_in.name}", error=UsageError)
+    input_is_gz = _is_jsonl_gz(resolved_in)
+    if not input_is_gz and resolved_in.suffix.lower() != ".jsonl":
+        die(
+            f"filter only supports .jsonl or .jsonl.gz files, got: {resolved_in.name}",
+            error=UsageError,
+        )
     if min_chars is not None and min_chars < 0:
         die("--min-chars must be >= 0.", error=UsageError)
     if max_chars is not None and max_chars <= 0:
@@ -497,8 +610,24 @@ def filter_jsonl_file(
         die(f"Refusing to overwrite existing file: {resolved_out}. Pass --force.", error=UsageError)
     resolved_out.parent.mkdir(parents=True, exist_ok=True)
 
+    resolved_rejected: Path | None = None
+    if rejected_output_path is not None:
+        if rejected_output_path.is_symlink():
+            die(
+                f"Refusing to write rejected output through symbolic link: {rejected_output_path}",
+                error=UsageError,
+            )
+        resolved_rejected = rejected_output_path.resolve()
+        if resolved_rejected.exists() and not force:
+            die(
+                f"Refusing to overwrite existing rejected file: {resolved_rejected}. Pass --force.",
+                error=UsageError,
+            )
+        resolved_rejected.parent.mkdir(parents=True, exist_ok=True)
+
     req_keys = [k.strip() for k in (require_keys or []) if k.strip()]
     seen_fps: set[str] = set()
+    seen_exact: set[bytes] = set()
     total = 0
     kept = 0
     dropped_invalid = 0
@@ -506,66 +635,86 @@ def filter_jsonl_file(
     dropped_length = 0
     dropped_duplicate = 0
 
-    tmp_path: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="wb",
-            dir=resolved_out.parent,
-            prefix=f".{resolved_out.name}.",
-            suffix=".tmp",
-            delete=False,
-        ) as dst:
-            tmp_path = Path(dst.name)
-            with resolved_in.open("rb") as src:
-                for raw_line in src:
-                    stripped = raw_line.strip()
-                    if not stripped:
-                        continue
-                    total += 1
-                    try:
-                        obj = json.loads(stripped.decode("utf-8-sig"))
-                    except (UnicodeDecodeError, json.JSONDecodeError):
-                        if drop_invalid:
-                            dropped_invalid += 1
-                            continue
-                        die(f"Invalid JSONL line {total} in {resolved_in.name}.", error=UsageError)
-                    if not isinstance(obj, dict):
-                        if drop_invalid:
-                            dropped_invalid += 1
-                            continue
-                        die(f"Expected JSON object at line {total} in {resolved_in.name}.", error=UsageError)
+    with contextlib.ExitStack() as stack:
+        out_dst = stack.enter_context(
+            _atomic_output(resolved_out, gzip_output=_is_jsonl_gz(resolved_out))
+        )
+        rejected_dst: IO[bytes] | None = None
+        if resolved_rejected is not None:
+            rejected_dst = stack.enter_context(
+                _atomic_output(resolved_rejected, gzip_output=_is_jsonl_gz(resolved_rejected))
+            )
+        source: Iterator[bytes]
+        if input_is_gz:
+            source = stack.enter_context(contextlib.closing(_iter_gzip_lines(resolved_in)))
+        else:
+            source = stack.enter_context(resolved_in.open("rb"))
+        for raw_line in source:
+            stripped = raw_line.strip()
+            if not stripped:
+                continue
+            total += 1
+            rejected_line: bytes | None = None
+            obj: dict[str, Any] | None = None
+            try:
+                parsed = json.loads(stripped.decode("utf-8-sig"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                if not drop_invalid:
+                    die(f"Invalid JSONL line {total} in {resolved_in.name}.", error=UsageError)
+                dropped_invalid += 1
+                rejected_line = stripped
+            else:
+                if not isinstance(parsed, dict):
+                    if not drop_invalid:
+                        die(
+                            f"Expected JSON object at line {total} in {resolved_in.name}.",
+                            error=UsageError,
+                        )
+                    dropped_invalid += 1
+                    rejected_line = stripped
+                else:
+                    obj = parsed
 
-                    if req_keys and not all(k in obj and obj[k] not in (None, "") for k in req_keys):
-                        dropped_schema += 1
-                        continue
-
+            if obj is not None:
+                if req_keys and not all(k in obj and obj[k] not in (None, "") for k in req_keys):
+                    dropped_schema += 1
+                    rejected_line = stripped
+                else:
                     row_text = _extract_row_text(obj)
                     text_len = len(row_text)
                     if (min_chars is not None and text_len < min_chars) or (
                         max_chars is not None and text_len > max_chars
                     ):
                         dropped_length += 1
-                        continue
-
-                    if dedupe_normalized:
-                        fp = _normalized_fingerprint(row_text)
-                        if fp in seen_fps:
+                        rejected_line = stripped
+                    else:
+                        duplicate = False
+                        if dedupe_exact:
+                            if stripped in seen_exact:
+                                duplicate = True
+                            else:
+                                seen_exact.add(stripped)
+                        if not duplicate and dedupe_normalized:
+                            fp = _normalized_fingerprint(row_text)
+                            if fp in seen_fps:
+                                duplicate = True
+                            else:
+                                seen_fps.add(fp)
+                        if duplicate:
                             dropped_duplicate += 1
-                            continue
-                        seen_fps.add(fp)
+                            rejected_line = stripped
 
-                    dst.write((json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8"))
-                    kept += 1
-            dst.flush()
-        os.replace(tmp_path, resolved_out)
-        tmp_path = None
-    finally:
-        if tmp_path is not None:
-            tmp_path.unlink(missing_ok=True)
+            if rejected_line is None:
+                assert obj is not None
+                out_dst.write((json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8"))
+                kept += 1
+            elif rejected_dst is not None:
+                rejected_dst.write(rejected_line + b"\n")
 
     return {
         "input": str(resolved_in),
         "output": str(resolved_out),
+        "rejectedOutput": str(resolved_rejected) if resolved_rejected is not None else None,
         "total": total,
         "kept": kept,
         "retentionRatio": round(kept / total, 4) if total else 0.0,
