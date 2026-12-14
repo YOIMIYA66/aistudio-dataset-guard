@@ -51,8 +51,11 @@ jobs:
           min-score: '90'
           schema: openai-chat
           check-media: 'true'
+          check-leakage: 'true'
           parquet: 'true'
           baseline: dataset.lock.json
+          baseline-audit: baseline-audit.json
+          max-score-drop: '0'
           comment-pr: 'true'
 ```
 
@@ -66,16 +69,19 @@ jobs:
 | --- | --- | --- |
 | `path` | `.` | Dataset directory or file to audit. |
 | `min-score` | `80` | Minimum readiness score (0–100) required to pass. |
-| `schema` | `''` | SFT schema preset: `openai-chat`, `sharegpt`, `alpaca`, `auto`. Forwarded only when the installed CLI supports it. |
+| `schema` | `''` | SFT/DPO schema preset: `openai-chat`, `openai-tools`, `sharegpt`, `alpaca`, `dpo`, `auto`. Forwarded only when the installed CLI supports it. |
 | `check-media` | `false` | Enable multimodal asset reference integrity checks when supported. |
+| `check-leakage` | `false` | Enable `train`/`val`/`test` cross-split data leakage detection when supported. |
 | `parquet` | `false` | Install the optional `[parquet]` extra (`pyarrow`). |
 | `baseline` | `''` | Optional baseline lockfile or directory used for the dataset diff in the PR comment. |
+| `baseline-audit` | `''` | Optional baseline audit JSON report used for incremental quality regression gating (`### Quality Regression Gate`). |
+| `max-score-drop` | `0` | Maximum allowed readiness score drop when `baseline-audit` is provided. |
 | `sarif-file` | `aistudio-guard-audit.sarif` | SARIF 2.1.0 output path. |
 | `html-file` | `aistudio-guard-readiness.html` | Self-contained HTML readiness report path. |
 | `upload-sarif` | `true` | Upload SARIF to GitHub Code Scanning. |
 | `comment-pr` | `false` | Upsert the sticky PR summary comment on `pull_request` events. |
 | `github-token` | `${{ github.token }}` | Token used for PR commenting. |
-| `package-version` | `''` | PyPI version to install (e.g. `1.4.0`), or `.` for the local checkout. Empty installs the latest release. |
+| `package-version` | `''` | PyPI version to install (e.g. `1.5.0`), or `.` for the local checkout. Empty installs the latest release. |
 | `python-version` | `3.12` | Python version for `actions/setup-python`. |
 | `exclude` | `''` | Newline-separated ignore globs, passed as repeated `--exclude` flags. |
 

@@ -2,6 +2,26 @@
 
 > 本仓库所有版本更新日志与 GitHub Release 说明统一使用**简体中文**编写，并由 `.github/workflows/publish.yml` 与 CI 测试强制校验。
 
+## 1.5.0
+
+数据防泄露、压缩归档与增量回归门禁升级版本：新增零依赖 train/val/test 跨切分数据泄露检测、`.jsonl.gz` 与 WebDataset `.tar`/`.tar.gz`/`.tgz` 流式安全体检、DPO 偏好对与 OpenAI Tools Schema 校验，以及面向 CI 的增量审计基线回归门禁。保持零额外核心运行时依赖（仅依赖 `requests`），通过 `mypy --strict`（33 个模块）、`ruff` 与 559 项跨平台离线测试验证（含 Python 3.13、`parquet-extra` 与官方 Action 自检）。
+
+### 新增
+
+- 零依赖跨切分数据泄露检测模块（`leakage.py`，CLI `--check-leakage` / SDK `check_leakage=True` / 公开 API `detect_split_leakage()`）：自动按文件名与目录层级识别 `train`/`val`/`test` 切分，通过 TOCTOU 安全流式读取执行精确与 NFKC/大小写/标点归一化比对，覆盖 `.jsonl`、`.jsonl.gz`、`.json`、`.csv`、`.tsv` 及可选 `.parquet`；对 `train_test` 泄露报 `error`，对 `train_val`/`val_test` 报 `warning`，且泄露样本预览强制脱敏。
+- 零依赖压缩数据与 WebDataset 流式体检模块（`archives.py`）：基于标准库 `gzip` 与流式 `tarfile("r|*")` 支持 `.jsonl.gz` 及 WebDataset `.tar`/`.tar.gz`/`.tgz` 的体检、画像（`webdatasetSamples`）与密钥/PII 扫描；内置 512 MiB 解压炸弹上限、100,000 成员上限、路径穿越/符号链接/设备节点拦截、成员级 LFS 指针与 11 类媒体魔数头校验及不完整样本告警。
+- 新增 `dpo` 偏好对齐 Schema（`prompt`/`chosen`/`rejected`，含 `dpo_identical_pair` 告警）与 `openai-tools` 函数调用 Schema（`tools` 定义、`tool_calls` JSON 参数、`tool_call_id` 闭环引用及 `auto` 自动识别），并支持直接流式校验 `.jsonl.gz` 数据文件。
+- 增量审计质量回归门禁模块（`regression.py`，公开 API `load_audit_report()`、`compare_audit_reports()`）：CLI `audit` 与 `pipeline` 新增 `--baseline-report` 和 `--max-score-drop`，支持按多集合指纹精确识别新增/消除的错误项并阻断分数回退；`ci_comment.py` 新增 `### Quality Regression Gate` PR 评审区块，官方 GitHub Action（`action.yml`）同步新增 `check-leakage`、`baseline-audit`、`max-score-drop` 输入参数。
+
+### 变更
+
+- 在 `pipeline.py`、`sdk.py`、`cli.py` 与 `__init__.py` 中打通单遍审计、流水线与 `GuardClient` 的 `check_leakage`、`baseline_report`、`max_score_drop` 及压缩格式画像能力，并将泄露摘要（`audit["leakage"]`）与回归结论（`audit["regression"]`）纳入结构化输出。
+- 扩展 CI 矩阵（`.github/workflows/ci.yml`）覆盖 Python `3.13`（Ubuntu + Windows）、`parquet-extra` 与官方复合 Action 端到端自检（`action-dogfood`），并在 README 与 `pyproject.toml` 接入 GitHub Marketplace 徽章与直达链接。
+
+### 修复
+
+- 修复 `engine.py` `_upload_staged()` 在 `upload_workers > 1` 并发上传时按线程完成顺序返回结果导致的顺序非确定性问题，确保返回顺序严格对齐输入文件列表。
+
 ## 1.4.2
 
 品牌图标与 GitHub Marketplace 合规修复补丁版本：新增矢量项目 Logo 并接入中英文 README，修复 `action.yml` 描述长度超出 GitHub Marketplace 125 字符限制的问题并补齐 CI 长度门禁。
