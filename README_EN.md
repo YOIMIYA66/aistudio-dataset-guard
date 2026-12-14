@@ -41,6 +41,16 @@ Zero extra runtime dependencies beyond `requests`, 100% backwards-compatible wit
   </picture>
 </p>
 
+## Report & PR Comment Previews
+
+<p align="center">
+  <img alt="Self-contained HTML readiness report" src="https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/screenshots/audit-html-report.png" width="96%" />
+</p>
+
+<p align="center">
+  <img alt="GitHub Action sticky PR comment" src="https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/screenshots/pr-sticky-comment.png" width="96%" />
+</p>
+
 ## Installation
 
 ```bash
@@ -139,6 +149,21 @@ drifts = guard.verify_remote_lock("dataset.lock.json")
 4. **Post-Upload Verification**: Verifies remote byte sizes, `is_lfs=False`, non-pointer content, and clean `.gitattributes` rules concurrently.
 5. **Manifest-Authorized Cleanup**: `clean` never deletes remote files without a previewed, SHA-256-verified manifest and explicit `--apply`.
 6. **Deterministic Exit Codes**: `0` ok, `1` remote/IO error, `2` usage error, `10` preflight failure, `20` verification failure, `30` local snapshot drift, `40` manifest authorization mismatch.
+
+## Live AI Studio Benchmarks
+
+Measured against a live Baidu AI Studio dataset repository (`v1.6.1`, Python 3.11 / Windows, default `--upload-workers 1` + `--workers 8`, SQLite WAL resume state & digest cache enabled; `pytest -m live` 2/2 passed in 2.91 s):
+
+| Scenario | Workload | Wall Time | Verified Highlights |
+| :--- | :--- | :---: | :--- |
+| Cold guarded upload + `--verify` | 50 files × ~8 KiB (5 subdirs) | **138.47 s** | `treeIndexUsed=true`, 50 remote preflight requests saved, 36 KB SQLite WAL state, 0 throttles |
+| No-op incremental resume (`--skip-unchanged --resume`) | 50 files | **3.66 s** | 0 files re-uploaded (**37.8× faster** than cold upload) |
+| Delta `sync --apply --verify` | 5 modified + 5 added (45 skipped) | **42.86 s** | Only 10 changed files committed & verified (**3.2× faster** than full upload) |
+| Zero-download `lock --verify --remote` | 55 remote files | **3.83 s** | Verifies all remote Git blob SHAs without downloading file bodies |
+| Larger-shard guarded upload + `--verify` | 10 × 2 MiB (20 MiB) | **56.66 s** | 0.35 MiB/s; 16 MiB pre-staging cap engaged automatically (`8` in-memory, `2` streamed on demand) |
+| Concurrent atomic `pull --workers 8` | 10 × 2 MiB (20 MiB) | **11.60 s** | **1.72 MiB/s**, 10/10 files LFS-checked, SHA-verified & atomically persisted |
+
+> **Live tuning note**: AI Studio's Gitea Contents API serializes commits on a single branch; running `--upload-workers 8` triggers server-side HTTP 500 branch-lock contention. Keep the default `--upload-workers 1` for writes while scaling `--workers 8` for preflight, verification, remote lock checks, and `pull`.
 
 ## Development & Testing
 

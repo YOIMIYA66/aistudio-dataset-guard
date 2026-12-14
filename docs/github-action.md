@@ -7,6 +7,10 @@ The action wraps `aistudio-guard audit` and can publish results three ways:
 - **GitHub Step Summary** → a rendered readiness report on every run.
 - **Sticky PR comment** → a single comment that is updated in place on each push.
 
+<p align="center">
+  <img alt="GitHub Action sticky PR comment preview" src="https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/screenshots/pr-sticky-comment.png" width="94%" />
+</p>
+
 ## Minimal workflow
 
 Runs the audit on every pull request with the defaults and uploads SARIF to Code

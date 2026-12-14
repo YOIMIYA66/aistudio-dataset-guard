@@ -90,3 +90,22 @@ def test_archify_diagram_svgs_exist_and_referenced_in_readmes() -> None:
         text = (REPO_ROOT / readme_name).read_text(encoding="utf-8")
         for name in expected_svgs:
             assert f"docs/assets/diagrams/{name}" in text, f"{readme_name} missing {name}"
+
+
+def test_showcase_screenshots_exist_and_referenced_in_docs() -> None:
+    shots_dir = REPO_ROOT / "docs" / "assets" / "screenshots"
+    expected_pngs = ("audit-html-report.png", "pr-sticky-comment.png")
+    for name in expected_pngs:
+        png_path = shots_dir / name
+        assert png_path.is_file(), f"missing screenshot: {name}"
+        raw = png_path.read_bytes()
+        assert raw.startswith(b"\x89PNG\r\n\x1a\n"), f"{name} is not a valid PNG"
+        assert len(raw) > 20_000
+
+    for doc_name in ("README.md", "README_EN.md"):
+        text = (REPO_ROOT / doc_name).read_text(encoding="utf-8")
+        for name in expected_pngs:
+            assert f"docs/assets/screenshots/{name}" in text, f"{doc_name} missing {name}"
+
+    action_doc = (REPO_ROOT / "docs" / "github-action.md").read_text(encoding="utf-8")
+    assert "docs/assets/screenshots/pr-sticky-comment.png" in action_doc
