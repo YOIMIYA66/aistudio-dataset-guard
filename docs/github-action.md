@@ -90,7 +90,7 @@ jobs:
 | `upload-sarif` | `true` | Upload SARIF to GitHub Code Scanning. |
 | `comment-pr` | `false` | Upsert the sticky PR summary comment on `pull_request` events. |
 | `github-token` | `${{ github.token }}` | Token used for PR commenting. |
-| `package-version` | `''` | PyPI version to install (e.g. `1.6.1`), or `.` for the local checkout. Empty installs the latest release. |
+| `package-version` | `''` | PyPI version to install (e.g. `1.6.2`), or `.` for the local checkout. Empty installs the latest release. |
 | `python-version` | `3.12` | Python version for `actions/setup-python`. |
 | `exclude` | `''` | Newline-separated ignore globs, passed as repeated `--exclude` flags. |
 

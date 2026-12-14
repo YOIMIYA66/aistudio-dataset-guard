@@ -2,6 +2,26 @@
 
 > 本仓库所有版本更新日志与 GitHub Release 说明统一使用**简体中文**编写，并由 `.github/workflows/publish.yml` 与 CI 测试强制校验。
 
+## 1.6.2
+
+校验可信度、报告一致性与 GitHub Marketplace 安装修复版本：全面收口外部深度复审定位的全部 8 项正确性与一致性缺陷（独立 `verify` 强制比对 Git blob SHA、空/损坏 `--benchmark` 显式阻断、`--exclude` 贯通流式数据卡与 SDK 流水线、统一审计最终 `ready` 判定、修复 `action.yml` 固定版本叠加 Parquet 的 pip 安装语法、修正泄露率分子分母口径、消除 `pipeline check,audit` 重复扫描并补齐 `pipeline --baseline-report`），并新增 4 组完整回归与验收测试套件。
+
+### 新增
+
+- 在 `inspector.py` 新增 `compute_expected_file_digests()` 流式摘要计算与本地缓存复用函数，`verify` CLI 与 `GuardClient.verify()` 同步支持 `--cache-file` / `cache_file` 参数。
+- 在 `leakage.py` 新增 `benchmark["status"]`（`clean` / `contaminated` / `incomplete`）、`filesFound` / `filesParsed` / `filesSkipped` 及 `benchmark_incomplete`（`error`）、`benchmark_partial_skip`（`warning`）规则，显式区分未完成评测比对与真实零污染。
+- 在泄露报告中新增 `affectedEvalRecords`、`totalEvalRecords`、`uniqueLeakedEvalRecords`、`uniqueEvalRecords` 与 `uniqueEvalLeakageRatio` 字段，保证评估集重复泄露行与跨切分对去重后的口径一致。
+- 为 `pipeline` CLI 与 `GuardClient.run_pipeline()` 补齐 `--min-score`、`--baseline-report` 与 `--max-score-drop` 参数，对齐文档与回归门禁行为。
+
+### 修复
+
+- 修复独立 `verify`（`_cli_remote.py` 与 `sdk.py`）未向 `inspector.verify_files()` 传递 `expected_shas` 导致“同大小、不同内容”远端文件漏检及缺失远端 SHA 静默放行的问题，失败时统一返回退出码 `20`。
+- 修复显式传入空文件、空目录或全部不可解析的 `--benchmark` 时仍得 `100` 分与 `ready=true` 的问题，现统一阻断并返回退出码 `10`。
+- 修复 `--exclude` 与 `.guardignore` 未传递至 `generate_dataset_card()` 及 SDK `run_pipeline()` 刷新步骤导致排除文件及其样本渗漏进 `README.md` 与锁文件失配的问题，并将数据卡行数/样本提取改为 O(1) 内存流式逐行读取（支持 `.jsonl`、`.jsonl.gz`、`.csv`、`.tsv`）。
+- 修复 `audit` 因 `--min-score` 或 `--baseline-report` 失败（退出码 `10`）时，JSON、HTML 报告、Sticky PR 评论与 Action 输出仍显示 `ready=true` / `READY FOR UPLOAD` / `READY` 的不一致问题；现在全部出口统一消费 `compute_readiness_audit()` 计算的最终 `ready` 与 `blockingReasons`。
+- 修复 `action.yml` 同时传入 `package-version` 与 `parquet: 'true'` 时拼出非法 `aistudio-dataset-guard==<ver>[parquet]` 导致 `pip install` 失败的缺陷，修正为 `aistudio-dataset-guard[parquet]==<ver>` 并在测试中覆盖全部 6 种安装组合。
+- 修复 `pipeline --steps check,audit` 开启近似泄露与质量探针时重复执行两次 `detect_split_leakage()` 与 `analyze_dataset_quality()` 的性能开销，改为单次计算并跨阶段复用缓存。
+
 ## 1.6.1
 
 GitHub Marketplace 上架前工程硬化与文档冻结版本：将 90 KB 单体 `cli.py` 无损拆分为薄入口与 5 个高内聚内部命令子模块；把全部 CI 工作流与官方复合 Action 升级至 Node 24 最新稳定大版本并补齐 `v1.6` 新输入自检；在 CI 中新增 `88%` 测试覆盖率红线门禁；并使用 Archify 刷新系统架构图与受保护发布流程图以完整覆盖 `v1.4`–`v1.6` 全部核心能力。保持零额外核心运行时依赖（仅依赖 `requests`），通过 `mypy --strict`（39 个模块）、`ruff` 与 641 项跨平台离线测试验证（总覆盖率 92%）。

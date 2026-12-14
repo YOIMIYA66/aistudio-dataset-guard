@@ -269,7 +269,10 @@ def _cmd_audit(rest: list[str]) -> None:
         if args.min_score is not None
         else (proj.min_audit_score if proj.min_audit_score is not None else 80)
     )
-    audit_kwargs: dict[str, Any] = {}
+    audit_kwargs: dict[str, Any] = {
+        "min_score": min_score,
+        "max_score_drop": args.max_score_drop,
+    }
     if args.schema is not None:
         audit_kwargs["schema"] = args.schema
     if args.check_media:
@@ -283,18 +286,10 @@ def _cmd_audit(rest: list[str]) -> None:
         audit_kwargs["benchmark"] = Path(args.benchmark)
     if args.check_quality:
         audit_kwargs["check_quality"] = True
-    audit = pipeline.compute_readiness_audit(files, **audit_kwargs)
-    reg_result: dict[str, Any] | None = None
     if args.baseline_report:
-        from . import regression
-
-        baseline_payload = regression.load_audit_report(Path(args.baseline_report))
-        reg_result = regression.compare_audit_reports(
-            baseline_payload,
-            audit,
-            max_score_drop=args.max_score_drop,
-        )
-        audit["regression"] = reg_result
+        audit_kwargs["baseline_report"] = Path(args.baseline_report)
+    audit = pipeline.compute_readiness_audit(files, **audit_kwargs)
+    reg_result: dict[str, Any] | None = audit.get("regression")
     reporters.set_data({k: v for k, v in audit.items() if k != "_finding_objects"})
     counts = audit["counts"]
     reporters.line(
@@ -318,14 +313,12 @@ def _cmd_audit(rest: list[str]) -> None:
         out_s = sarif.write_sarif_report(Path(args.sarif), doc)
         reporters.line(f"SARIF_WRITTEN\t{out_s}\tresults={len(audit['_finding_objects'])}")
 
-    if reg_result is not None and not reg_result["passed"]:
+    if not audit["ready"]:
+        reasons: list[str] = audit.get("blockingReasons") or []
+        detail = f": {'; '.join(reasons)}" if reasons else ""
         die(
-            "Dataset regression gate failed: " + "; ".join(reg_result["reasons"]),
-            error=PreflightError,
-        )
-    if audit["score"] < min_score or not audit["ready"]:
-        die(
-            f"Dataset readiness audit failed: score={audit['score']}/100 (grade={audit['grade']}, min={min_score}).",
+            f"Dataset readiness audit failed: score={audit['score']}/100 "
+            f"(grade={audit['grade']}, min={min_score}){detail}",
             error=PreflightError,
         )
     reporters.line("AUDIT_OK\tdataset is ready for release")
@@ -385,6 +378,22 @@ def _cmd_pipeline(rest: list[str]) -> None:
         action="store_true",
         help="Run streaming quality degradation probes during check/audit steps",
     )
+    parser.add_argument(
+        "--min-score",
+        type=int,
+        default=None,
+        help="Minimum passing score for the audit step (default: 80 or .aistudio-guard.toml)",
+    )
+    parser.add_argument(
+        "--baseline-report",
+        help="Compare the audit step against a baseline `audit --json` report as a regression gate",
+    )
+    parser.add_argument(
+        "--max-score-drop",
+        type=int,
+        default=0,
+        help="Maximum allowed readiness score drop when --baseline-report is supplied (default: 0)",
+    )
     parser.add_argument("--exclude", action="append", default=[])
     parser.add_argument("--format", choices=("tab", "table"), default="tab")
     parser.add_argument("--json", action="store_true", help="Emit one JSON report on stdout")
@@ -396,7 +405,17 @@ def _cmd_pipeline(rest: list[str]) -> None:
     excludes = list(proj.ignore) + list(args.exclude or [])
     files = _collect_files(args.path, None, excludes=excludes)
     steps = [s.strip() for s in args.steps.split(",") if s.strip()]
-    pipeline_kwargs: dict[str, Any] = {}
+    min_score = (
+        args.min_score
+        if args.min_score is not None
+        else (proj.min_audit_score if proj.min_audit_score is not None else 80)
+    )
+    pipeline_kwargs: dict[str, Any] = {
+        "min_score": min_score,
+        "max_score_drop": args.max_score_drop,
+    }
+    if args.baseline_report:
+        pipeline_kwargs["baseline_report"] = Path(args.baseline_report)
     if args.schema is not None:
         pipeline_kwargs["schema"] = args.schema
     if args.check_media:
