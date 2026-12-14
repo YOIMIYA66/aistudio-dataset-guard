@@ -285,6 +285,7 @@ def inspect_local_files(
     large_file_bytes: int = config.LARGE_FILE_WARN_BYTES,
     schema: str | None = None,
     check_media: bool = False,
+    check_leakage: bool = False,
 ) -> list[models.HealthFinding]:
     """Inspect bound local files for LFS pointers, config hazards, and optional deep integrity."""
 
@@ -352,8 +353,14 @@ def inspect_local_files(
                 )
             )
 
+        from . import archives
+
         ext = Path(repo_path).suffix.lower()
-        if ext == ".jsonl":
+        if archives.is_compressed_jsonl(repo_path):
+            findings.extend(archives.inspect_compressed_jsonl(local_path, repo_path))
+        elif archives.is_webdataset_tar(repo_path):
+            findings.extend(archives.inspect_webdataset_tar(local_path, repo_path))
+        elif ext == ".jsonl":
             findings.extend(_inspect_jsonl(local_path, repo_path))
         elif ext == ".csv":
             findings.extend(_inspect_csv(local_path, repo_path))
@@ -369,6 +376,10 @@ def inspect_local_files(
             findings.extend(validators.validate_dataset_schema(files, schema=normalized_schema))
     if check_media:
         findings.extend(validators.validate_multimodal_references(files))
+    if check_leakage:
+        from . import leakage
+
+        findings.extend(leakage.leakage_to_findings(leakage.detect_split_leakage(files)))
     return findings
 
 

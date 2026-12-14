@@ -159,11 +159,23 @@ def profile_dataset(files: list[tuple[Path, str]], *, workers: int = 1) -> dict[
     ordered = sorted(files, key=lambda item: item[1])
 
     def _profile_one(item: tuple[Path, str]) -> dict[str, Any]:
+        from . import archives
+
         local_path, repo_path = item
         size = local_path.stat().st_size
         suffix = local_path.suffix.lower() or "(none)"
         entry: dict[str, Any] = {"path": repo_path, "bytes": size, "extension": suffix}
-        if suffix == ".jsonl":
+        if archives.is_compressed_jsonl(repo_path):
+            try:
+                entry["profile"] = archives.profile_compressed_jsonl(local_path, repo_path)
+            except Exception:
+                pass
+        elif archives.is_webdataset_tar(repo_path):
+            try:
+                entry["profile"] = archives.profile_webdataset_tar(local_path, repo_path)
+            except Exception:
+                pass
+        elif suffix == ".jsonl":
             entry["profile"] = _profile_jsonl(local_path)
         elif suffix in {".csv", ".tsv"}:
             entry["profile"] = _profile_tabular(local_path, "\t" if suffix == ".tsv" else ",")
@@ -187,6 +199,7 @@ def profile_dataset(files: list[tuple[Path, str]], *, workers: int = 1) -> dict[
     total_est_tokens = 0
     total_tabular_rows = 0
     total_parquet_rows = 0
+    total_webdataset_samples = 0
 
     for entry in file_profiles:
         size = int(entry["bytes"])
@@ -196,12 +209,16 @@ def profile_dataset(files: list[tuple[Path, str]], *, workers: int = 1) -> dict[
         ext_bytes[suffix] += size
         detail = entry.get("profile")
         if isinstance(detail, dict):
-            if detail.get("format") == "jsonl":
+            fmt = detail.get("format")
+            if fmt in {"jsonl", "jsonl.gz"}:
                 total_jsonl_records += int(detail["records"])
                 total_jsonl_dupes += int(detail["duplicates"])
                 total_est_tokens += int(detail["estimatedTokens"])
-            elif detail.get("format") == "parquet":
+            elif fmt == "parquet":
                 total_parquet_rows += int(detail["rows"])
+                total_est_tokens += int(detail["estimatedTokens"])
+            elif fmt == "webdataset":
+                total_webdataset_samples += int(detail["sampleCount"])
                 total_est_tokens += int(detail["estimatedTokens"])
             else:
                 total_tabular_rows += int(detail["rows"])
@@ -227,6 +244,7 @@ def profile_dataset(files: list[tuple[Path, str]], *, workers: int = 1) -> dict[
         "estimatedTokens": total_est_tokens,
         "tabularRows": total_tabular_rows,
         "parquetRows": total_parquet_rows,
+        "webdatasetSamples": total_webdataset_samples,
         "extensions": extensions,
         "files": file_profiles,
     }
@@ -252,6 +270,8 @@ def render_stats_markdown(profile: dict[str, Any]) -> str:
         lines.append(f"- **CSV/TSV Rows**: {profile['tabularRows']:,}")
     if profile.get("parquetRows"):
         lines.append(f"- **Parquet Rows**: {profile['parquetRows']:,}")
+    if profile.get("webdatasetSamples"):
+        lines.append(f"- **WebDataset Samples**: {profile['webdatasetSamples']:,}")
 
     lines.extend(["", "## Extension Breakdown", "", "| Extension | Files | Size | Share |", "| --- | ---: | ---: | ---: |"])
     for ext in profile["extensions"]:
@@ -264,7 +284,7 @@ def render_stats_markdown(profile: dict[str, Any]) -> str:
         lines.extend(["", "## Structured Data Files", ""])
         for item in detailed:
             prof = item["profile"]
-            if prof["format"] == "jsonl":
+            if prof["format"] in {"jsonl", "jsonl.gz"}:
                 cl = prof["charLength"]
                 lines.append(
                     f"- **`{item['path']}`** ({formatting.human_bytes(item['bytes'])}): "
@@ -278,6 +298,12 @@ def render_stats_markdown(profile: dict[str, Any]) -> str:
                     f"- **`{item['path']}`** ({formatting.human_bytes(item['bytes'])}): "
                     f"{prof['rows']:,} rows x {prof['columnCount']} cols "
                     f"({prof['rowGroups']} row groups), ~{prof['estimatedTokens']:,} tokens"
+                )
+            elif prof["format"] == "webdataset":
+                lines.append(
+                    f"- **`{item['path']}`** ({formatting.human_bytes(item['bytes'])}): "
+                    f"{prof['sampleCount']:,} samples ({prof['memberCount']:,} members), "
+                    f"~{prof['estimatedTokens']:,} tokens"
                 )
             else:
                 trunc_note = ", TRUNCATED" if prof.get("truncated") else ""

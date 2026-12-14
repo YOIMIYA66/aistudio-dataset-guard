@@ -15,6 +15,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from . import regression as regression_mod
+
 #: Sticky marker used to find and update the previous PR comment in place.
 COMMENT_MARKER = "<!-- aistudio-dataset-guard-report -->"
 
@@ -161,6 +163,37 @@ def _render_diff(diff: dict[str, Any], max_diff_items: int) -> list[str]:
     return lines
 
 
+def _render_regression(regression_result: dict[str, Any]) -> list[str]:
+    passed = bool(regression_result.get("passed"))
+    deltas = _as_dict(regression_result.get("deltas"))
+    baseline_score = _as_int(regression_result.get("baselineScore"))
+    current_score = _as_int(regression_result.get("currentScore"))
+    score_delta = _as_int(deltas.get("scoreDelta"))
+    records_delta = _as_int(deltas.get("jsonlRecordsDelta"))
+    tokens_delta = _as_int(deltas.get("estimatedTokensDelta"))
+
+    status = "PASS" if passed else "REGRESSION DETECTED"
+    lines = ["### Quality Regression Gate", ""]
+    lines.append(f"**Status:** {status}")
+    lines.append("")
+    lines.append(f"**Score:** {baseline_score} -> {current_score} ({score_delta:+d})")
+    lines.append("")
+    lines.append(f"**Records delta:** {records_delta:+d} · **Tokens delta:** {tokens_delta:+d}")
+    lines.append("")
+    lines.append(
+        f"**New findings:** {_as_int(regression_result.get('newFindingCount'))} · "
+        f"**Resolved findings:** {_as_int(regression_result.get('resolvedFindingCount'))}"
+    )
+
+    reasons = _as_list(regression_result.get("reasons"))
+    if reasons:
+        lines.append("")
+        lines.append("**Reasons:**")
+        for reason in reasons:
+            lines.append(f"- {_escape_cell(reason)}")
+    return lines
+
+
 def render_pr_comment(
     audit_payload: dict[str, Any],
     diff_payload: dict[str, Any] | None = None,
@@ -168,11 +201,13 @@ def render_pr_comment(
     dataset_path: str = ".",
     max_findings: int = 15,
     max_diff_items: int = 20,
+    regression: dict[str, Any] | None = None,
 ) -> str:
     """Render a sticky, XSS-safe GitHub-Flavored Markdown PR comment.
 
     ``audit_payload`` may be either the full CLI envelope (``{"data": {...}}``)
     or a raw ``audit`` dict. ``diff_payload`` follows the same convention.
+    When ``regression`` is provided, a quality regression gate section is appended.
     """
 
     audit = _unwrap(audit_payload)
@@ -211,6 +246,10 @@ def render_pr_comment(
     if diff_payload is not None:
         lines.append("")
         lines.extend(_render_diff(_unwrap(diff_payload), max_diff_items))
+
+    if regression is not None:
+        lines.append("")
+        lines.extend(_render_regression(regression))
 
     return "\n".join(lines) + "\n"
 
@@ -294,6 +333,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--audit-json", required=True, help="Path to `audit --json` output")
     parser.add_argument("--diff-json", help="Optional path to `diff --json` output")
+    parser.add_argument(
+        "--baseline-audit-json",
+        help="Optional baseline `audit --json` output for the regression gate",
+    )
+    parser.add_argument(
+        "--max-score-drop",
+        type=int,
+        default=0,
+        help="Maximum allowed score drop before the regression gate fails (default: 0)",
+    )
     parser.add_argument("--dataset-path", default=".", help="Dataset path shown in the header")
     parser.add_argument("--output-markdown", help="Atomically write rendered Markdown here")
     parser.add_argument("--github-output", help="Append score/grade/ready/errors/warnings here")
@@ -303,12 +352,28 @@ def main(argv: list[str] | None = None) -> int:
     audit_payload = _load_json(Path(args.audit_json))
     diff_payload = _load_json(Path(args.diff_json)) if args.diff_json else None
 
-    markdown = render_pr_comment(audit_payload, diff_payload, dataset_path=args.dataset_path)
+    regression_result: dict[str, Any] | None = None
+    if args.baseline_audit_json:
+        baseline_payload = regression_mod.load_audit_report(Path(args.baseline_audit_json))
+        regression_result = regression_mod.compare_audit_reports(
+            baseline_payload, audit_payload, max_score_drop=args.max_score_drop
+        )
+
+    markdown = render_pr_comment(
+        audit_payload,
+        diff_payload,
+        dataset_path=args.dataset_path,
+        regression=regression_result,
+    )
 
     if args.output_markdown:
         _atomic_write_text(Path(args.output_markdown), markdown)
     if args.github_output:
-        write_github_outputs(Path(args.github_output), extract_audit_outputs(audit_payload))
+        outputs = extract_audit_outputs(audit_payload)
+        if regression_result is not None:
+            outputs["regression_passed"] = "true" if regression_result["passed"] else "false"
+            outputs["score_delta"] = str(regression_result["deltas"]["scoreDelta"])
+        write_github_outputs(Path(args.github_output), outputs)
     if args.github_step_summary:
         _append_text(Path(args.github_step_summary), markdown)
     return 0

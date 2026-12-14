@@ -18,11 +18,15 @@ inputs:
     required: false
     default: '80'
   schema:
-    description: Optional SFT schema preset (openai-chat, sharegpt, alpaca, auto).
+    description: Optional SFT/DPO schema preset (openai-chat, openai-tools, sharegpt, alpaca, dpo, auto).
     required: false
     default: ''
   check-media:
     description: Enable multimodal asset reference integrity checks when supported.
+    required: false
+    default: 'false'
+  check-leakage:
+    description: Enable train/val/test cross-split data leakage detection when supported.
     required: false
     default: 'false'
   parquet:
@@ -33,6 +37,14 @@ inputs:
     description: Optional baseline lockfile or directory for a dataset diff in the PR comment.
     required: false
     default: ''
+  baseline-audit:
+    description: Optional baseline audit JSON report for incremental quality regression gating.
+    required: false
+    default: ''
+  max-score-drop:
+    description: Maximum allowed score drop when baseline-audit is provided.
+    required: false
+    default: '0'
   sarif-file:
     description: Output path for the SARIF 2.1.0 report.
     required: false
@@ -126,7 +138,10 @@ runs:
         GUARD_MIN_SCORE: ${{ inputs.min-score }}
         GUARD_SCHEMA: ${{ inputs.schema }}
         GUARD_CHECK_MEDIA: ${{ inputs.check-media }}
+        GUARD_CHECK_LEAKAGE: ${{ inputs.check-leakage }}
         GUARD_BASELINE: ${{ inputs.baseline }}
+        GUARD_BASELINE_AUDIT: ${{ inputs.baseline-audit }}
+        GUARD_MAX_SCORE_DROP: ${{ inputs.max-score-drop }}
         GUARD_SARIF: ${{ inputs.sarif-file }}
         GUARD_HTML: ${{ inputs.html-file }}
         GUARD_EXCLUDE: ${{ inputs.exclude }}
@@ -152,6 +167,12 @@ runs:
         fi
         if [[ "${GUARD_CHECK_MEDIA}" == "true" ]] && grep -q -- "--check-media" <<< "${audit_help}"; then
           capability_args+=(--check-media)
+        fi
+        if [[ "${GUARD_CHECK_LEAKAGE}" == "true" ]] && grep -q -- "--check-leakage" <<< "${audit_help}"; then
+          capability_args+=(--check-leakage)
+        fi
+        if [[ -n "${GUARD_BASELINE_AUDIT}" ]] && grep -q -- "--baseline-report" <<< "${audit_help}"; then
+          capability_args+=(--baseline-report "${GUARD_BASELINE_AUDIT}" --max-score-drop "${GUARD_MAX_SCORE_DROP}")
         fi
 
         audit_status=0
@@ -179,6 +200,9 @@ runs:
         comment_args=(--audit-json "${audit_json}" --dataset-path "${GUARD_PATH}" --output-markdown "${summary_md}")
         if [[ "${diff_status}" -eq 0 && -s "${diff_json}" ]]; then
           comment_args+=(--diff-json "${diff_json}")
+        fi
+        if [[ -n "${GUARD_BASELINE_AUDIT}" && -s "${GUARD_BASELINE_AUDIT}" ]]; then
+          comment_args+=(--baseline-audit-json "${GUARD_BASELINE_AUDIT}" --max-score-drop "${GUARD_MAX_SCORE_DROP}")
         fi
         if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
           comment_args+=(--github-output "${GITHUB_OUTPUT}")

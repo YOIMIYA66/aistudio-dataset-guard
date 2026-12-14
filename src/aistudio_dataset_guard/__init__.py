@@ -14,6 +14,7 @@ from .exceptions import (
     VerificationError,
 )
 from .ignore import ProjectConfig, load_project_config
+from .leakage import detect_split_leakage
 from .lifecycle import diff_snapshots, pull_dataset
 from .models import HealthFinding, Report, SyncItem, SyncPlan
 from .pipeline import compute_readiness_audit, render_audit_html, run_local_pipeline
@@ -27,6 +28,7 @@ from .receipt import (
     verify_against_lock,
     verify_remote_against_lock,
 )
+from .regression import compare_audit_reports, load_audit_report
 from .sanitizer import FixItem, fix_dataset_files, split_dataset_file
 from .sarif import build_sarif_report, write_sarif_report
 from .sdk import GuardClient
@@ -53,11 +55,14 @@ __all__ = [
     "dual_hash_file",
     "sha256_file",
     "build_sarif_report",
+    "compare_audit_reports",
     "compute_readiness_audit",
     "convert_dataset_file",
+    "detect_split_leakage",
     "diff_snapshots",
     "filter_jsonl_file",
     "fix_dataset_files",
+    "load_audit_report",
     "load_project_config",
     "load_upload_state",
     "profile_dataset",

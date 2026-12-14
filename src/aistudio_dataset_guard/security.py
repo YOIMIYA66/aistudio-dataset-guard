@@ -177,6 +177,27 @@ def scan_dataset_files(
     redacted_files: list[dict[str, Any]] = []
 
     for local_path, repo_path in files:
+        from . import archives
+
+        if archives.is_compressed_jsonl(repo_path) or archives.is_webdataset_tar(repo_path):
+            arch_findings, arch_counts = (
+                archives.scan_compressed_jsonl(local_path, repo_path, rules=rules)
+                if archives.is_compressed_jsonl(repo_path)
+                else archives.scan_webdataset_tar(local_path, repo_path, rules=rules)
+            )
+            rule_hits = sum(arch_counts.values())
+            findings.extend(arch_findings)
+            for rule_id, count in arch_counts.items():
+                counts_by_rule[rule_id] = counts_by_rule.get(rule_id, 0) + count
+            if redact and rule_hits:
+                if apply:
+                    die(
+                        f"In-place redaction is not supported for archive file {repo_path}; "
+                        "extract, redact, and repack.",
+                        error=UsageError,
+                    )
+                redacted_files.append({"path": repo_path, "redactions": rule_hits, "applied": False})
+            continue
         if local_path.suffix.lower() == ".parquet":
             if not parquet_io.has_pyarrow():
                 continue

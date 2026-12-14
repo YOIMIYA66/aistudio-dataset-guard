@@ -701,18 +701,23 @@ def _cmd_check(rest: list[str]) -> None:
     parser.add_argument(
         "--deep",
         action="store_true",
-        help="Run deep dataset health checks (empty files, UTF-8, JSON/JSONL/Parquet integrity, large files)",
+        help="Run deep dataset health checks (empty files, UTF-8, JSON/JSONL/Parquet/archive integrity, large files)",
     )
     parser.add_argument(
         "--schema",
         choices=tuple(sorted(validators.SUPPORTED_SCHEMAS)),
         default=None,
-        help="Validate SFT/chat record schema (openai-chat, sharegpt, alpaca, auto)",
+        help="Validate SFT/chat/DPO record schema (openai-chat, openai-tools, sharegpt, alpaca, dpo, auto)",
     )
     parser.add_argument(
         "--check-media",
         action="store_true",
         help="Verify local multimodal media references exist, are not LFS pointers, and match file headers",
+    )
+    parser.add_argument(
+        "--check-leakage",
+        action="store_true",
+        help="Detect exact and normalized train/val/test cross-split data leakage",
     )
     parser.add_argument("--sarif", help="Write SARIF 2.1.0 report to this path for GitHub Code Scanning")
     parser.add_argument("--fail-on-warning", action="store_true", help="Treat warnings as preflight failures (exit 10)")
@@ -735,6 +740,8 @@ def _cmd_check(rest: list[str]) -> None:
         inspect_kwargs["schema"] = args.schema
     if args.check_media:
         inspect_kwargs["check_media"] = True
+    if args.check_leakage:
+        inspect_kwargs["check_leakage"] = True
     local_findings = inspector.inspect_local_files(files, **inspect_kwargs)
     findings: list[tuple[str, str]] = []
     warnings: list[tuple[str, str]] = []
@@ -1772,12 +1779,27 @@ def _cmd_audit(rest: list[str]) -> None:
         "--schema",
         choices=tuple(sorted(validators.SUPPORTED_SCHEMAS)),
         default=None,
-        help="Validate SFT/chat record schema (openai-chat, sharegpt, alpaca, auto)",
+        help="Validate SFT/chat/DPO record schema (openai-chat, openai-tools, sharegpt, alpaca, dpo, auto)",
     )
     parser.add_argument(
         "--check-media",
         action="store_true",
         help="Verify local multimodal media references exist, are not LFS pointers, and match file headers",
+    )
+    parser.add_argument(
+        "--check-leakage",
+        action="store_true",
+        help="Detect exact and normalized train/val/test cross-split data leakage",
+    )
+    parser.add_argument(
+        "--baseline-report",
+        help="Compare against a baseline `audit --json` report as an incremental regression gate",
+    )
+    parser.add_argument(
+        "--max-score-drop",
+        type=int,
+        default=0,
+        help="Maximum allowed readiness score drop when --baseline-report is supplied (default: 0)",
     )
     parser.add_argument("--exclude", action="append", default=[])
     parser.add_argument("--json", action="store_true", help="Emit one JSON report on stdout")
@@ -1798,7 +1820,20 @@ def _cmd_audit(rest: list[str]) -> None:
         audit_kwargs["schema"] = args.schema
     if args.check_media:
         audit_kwargs["check_media"] = True
+    if args.check_leakage:
+        audit_kwargs["check_leakage"] = True
     audit = pipeline.compute_readiness_audit(files, **audit_kwargs)
+    reg_result: dict[str, Any] | None = None
+    if args.baseline_report:
+        from . import regression
+
+        baseline_payload = regression.load_audit_report(Path(args.baseline_report))
+        reg_result = regression.compare_audit_reports(
+            baseline_payload,
+            audit,
+            max_score_drop=args.max_score_drop,
+        )
+        audit["regression"] = reg_result
     reporters.set_data({k: v for k, v in audit.items() if k != "_finding_objects"})
     counts = audit["counts"]
     reporters.line(
@@ -1806,6 +1841,12 @@ def _cmd_audit(rest: list[str]) -> None:
         f"ready={audit['ready']}\terrors={counts['healthErrors'] + counts['secretErrors']}\t"
         f"warnings={counts['healthWarnings'] + counts['piiWarnings']}"
     )
+    if reg_result is not None:
+        reporters.line(
+            f"AUDIT_REGRESSION\tpassed={reg_result['passed']}\t"
+            f"score_delta={reg_result['deltas']['scoreDelta']}\t"
+            f"new_errors={reg_result['newErrorCount']}\tnew_secrets={reg_result['newSecretCount']}"
+        )
     if args.html:
         html_path = Path(args.html).resolve()
         html_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1816,6 +1857,11 @@ def _cmd_audit(rest: list[str]) -> None:
         out_s = sarif.write_sarif_report(Path(args.sarif), doc)
         reporters.line(f"SARIF_WRITTEN\t{out_s}\tresults={len(audit['_finding_objects'])}")
 
+    if reg_result is not None and not reg_result["passed"]:
+        die(
+            "Dataset regression gate failed: " + "; ".join(reg_result["reasons"]),
+            error=PreflightError,
+        )
     if audit["score"] < min_score or not audit["ready"]:
         die(
             f"Dataset readiness audit failed: score={audit['score']}/100 (grade={audit['grade']}, min={min_score}).",
@@ -1853,6 +1899,11 @@ def _cmd_pipeline(rest: list[str]) -> None:
         action="store_true",
         help="Verify local multimodal media references during check/audit steps",
     )
+    parser.add_argument(
+        "--check-leakage",
+        action="store_true",
+        help="Detect exact and normalized train/val/test cross-split data leakage during check/audit steps",
+    )
     parser.add_argument("--exclude", action="append", default=[])
     parser.add_argument("--format", choices=("tab", "table"), default="tab")
     parser.add_argument("--json", action="store_true", help="Emit one JSON report on stdout")
@@ -1869,6 +1920,8 @@ def _cmd_pipeline(rest: list[str]) -> None:
         pipeline_kwargs["schema"] = args.schema
     if args.check_media:
         pipeline_kwargs["check_media"] = True
+    if args.check_leakage:
+        pipeline_kwargs["check_leakage"] = True
     res = pipeline.run_local_pipeline(
         Path(args.path),
         files,
