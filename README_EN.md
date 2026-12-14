@@ -18,11 +18,11 @@
 
 Zero extra runtime dependencies beyond `requests`, 100% backwards-compatible with the legacy single-script interface and tab-separated output protocol, and strictly typed (`mypy --strict`, PEP 561 `py.typed`).
 
-## What's New in v1.4.0
+## What's New in v1.5.0
 
-- **Optional `aistudio-dataset-guard[parquet]` extra**: streaming `.parquet` inspection, profiling (`parquetRows`), secret/PII scanning, and `jsonl`/`csv`/`tsv` ↔ `parquet` conversion via `pyarrow` while keeping the core install strictly zero-extra-dependency.
-- **Zero-dependency SFT schema & multimodal media checks**: validate `openai-chat`, `sharegpt`, `alpaca`, or `auto` chat schemas (`--schema`) and verify local image/audio/video references (`--check-media`) against traversal, missing files, Git LFS pointers, empty assets, and 11 real file magic-byte headers across CLI & `GuardClient`.
-- **Official composite GitHub Action (`action.yml`)**: drop-in CI dataset gate with SARIF Code Scanning upload, optional baseline `diff`, and injection-safe sticky PR comments (see [docs/github-action.md](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/docs/github-action.md)).
+- **Zero-dependency cross-split leakage detection (`--check-leakage`)**: streams `train`/`val`/`test` splits across `.jsonl`, `.jsonl.gz`, `.json`, `.csv`, `.tsv`, and optional `.parquet` to catch exact and normalized overlap (`train_test` errors, `train_val`/`val_test` warnings) with redacted sample previews.
+- **Compressed & WebDataset archive inspection (`.jsonl.gz`, `.tar`, `.tar.gz`, `.tgz`)**: pure-stdlib streaming inspection, profiling (`webdatasetSamples`), and secret/PII scanning with 512 MiB decompression-bomb caps, 100k member caps, path-traversal/symlink/device blocking, LFS-pointer checks, and 11-format media magic-byte validation.
+- **DPO & OpenAI Tools schemas + CI quality regression gate**: validate `dpo` preference pairs and `openai-tools` function-calling traces (`--schema`), and gate PRs against a baseline audit JSON (`--baseline-report` / `--max-score-drop`) across CLI, `GuardClient`, and the official GitHub Marketplace Action ([docs/github-action.md](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/docs/github-action.md)).
 
 ## Installation
 
@@ -95,7 +95,7 @@ Add to your dataset repository's `.pre-commit-config.yaml`:
 ```yaml
 repos:
   - repo: https://github.com/YOIMIYA66/aistudio-dataset-guard
-    rev: v1.4.2
+    rev: v1.5.0
     hooks:
       - id: aistudio-guard-check
 ```
