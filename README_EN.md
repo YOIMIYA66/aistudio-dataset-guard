@@ -6,6 +6,8 @@
 
 [中文](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/README.md) | **English**
 
+[![PyPI](https://img.shields.io/pypi/v/aistudio-dataset-guard?style=flat-square&color=0969da&label=PyPI)](https://pypi.org/project/aistudio-dataset-guard/)
+[![GitHub Marketplace](https://img.shields.io/badge/GitHub%20Marketplace-AI%20Studio%20Dataset%20Guard-2563eb?style=flat-square&logo=githubactions&logoColor=white)](https://github.com/marketplace/actions/ai-studio-dataset-guard)
 [![Codex Skill](https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/badges/codex-skill.svg)](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/SKILL.md)
 [![Baidu AI Studio](https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/badges/platform-baidu-ai-studio.svg)](#quick-start)
 [![Verified Real Files](https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/badges/guard-no-lfs-pointer-sha-256-manifest.svg)](#safety-guarantees)

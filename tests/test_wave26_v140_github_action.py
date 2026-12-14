@@ -410,6 +410,18 @@ def test_readme_logo_svg_exists() -> None:
     assert 'docs/assets/icon.svg" alt="AI Studio Dataset Guard" width="80" height="80"' in readme_text
 
 
+def test_ci_workflow_covers_py313_parquet_extra_and_action_dogfood() -> None:
+    ci_yml = REPO_ROOT / ".github" / "workflows" / "ci.yml"
+    text = ci_yml.read_text(encoding="utf-8")
+    assert '"3.13"' in text
+    assert "parquet-extra:" in text
+    assert ".[dev,parquet]" in text
+    assert "action-dogfood:" in text
+    assert "uses: ./" in text
+    for block in _iter_run_blocks(text):
+        assert "${{" not in block
+
+
 def test_publish_workflow_automates_github_release_and_avoids_run_interpolation() -> None:
     publish_yml = REPO_ROOT / ".github" / "workflows" / "publish.yml"
     text = publish_yml.read_text(encoding="utf-8")
