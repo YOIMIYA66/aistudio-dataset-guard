@@ -1101,12 +1101,15 @@ def detect_split_leakage(
     examples: list[dict[str, Any]] = []
 
     file_map: dict[str, Path] = {}
+    benchmark_map: dict[str, Path] = {}
     media_index: dict[str, _MediaTextIndex] = {split: {} for split in SPLITS}
     media_cache: dict[str, str] = {}
     if multimodal_aware:
-        for local_path, repo_path in (*files, *benchmarks):
-            key = paths.normalize_repo_path(repo_path)
-            file_map.setdefault(key, local_path)
+        # Relative media paths belong to their own dataset root.
+        for local_path, repo_path in files:
+            file_map.setdefault(paths.normalize_repo_path(repo_path), local_path)
+        for local_path, repo_path in benchmarks:
+            benchmark_map.setdefault(paths.normalize_repo_path(repo_path), local_path)
 
     try:
         for local_path, repo_path in files:
@@ -1168,7 +1171,7 @@ def detect_split_leakage(
                         [benchmark_index],
                         normalized=normalized,
                         split=None,
-                        file_map=file_map,
+                        file_map=benchmark_map,
                         media_index=media_index,
                         cache=media_cache,
                     )

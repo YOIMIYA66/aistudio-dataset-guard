@@ -26,7 +26,7 @@ Git LFS 防护 · 上传完整性校验 · 增量同步与断点续传 · SHA-25
 
 `aistudio-sdk` 解决“怎么把文件传上去”，`aistudio-dataset-guard` 专注解决数据发布中的四个核心问题：
 
-- **正确性**：写前拦截 Git LFS Pointer、坏 JSONL/CSV 与 `.gitattributes` 风险，上传后强制核验字节数、非指针正文与精确 Git blob SHA。
+- **正确性**：上传前用 `check --deep` 检查 JSONL/CSV 格式。上传时加 `--verify` 可核对已写入文件的字节数、LFS 状态和 Git blob SHA。
 - **可靠性**：支持本地 TOCTOU 快照绑定、SQLite WAL 断点续传、增量差量同步与 SHA-256 Manifest 授权清理。
 - **性能**：流式读取大文件、远端目录树批量预检索引、高并发校验与原子拉取。
 - **易用性**：仅依赖 `requests`（Python 3.9–3.13），提供统一的 CLI、全类型标注 Python SDK 与官方 GitHub Action。
@@ -64,20 +64,22 @@ $env:AISTUDIO_ACCESS_TOKEN = "your_token_here"
 
 ## 快速开始
 
-### 1. 初始化配置与上传前检查（纯本地只读）
+### 1. 初始化配置与本地检查
 
 ```bash
-# 生成 .aistudio-guard.toml 与 .guardignore 起步模板
-aistudio-guard init ./processed --repo-id <owner>/<dataset-repo>
+# 将 Owner/my-dataset 换成已有仓库 ID。init 会在本地生成配置文件。
+aistudio-guard init ./processed --repo-id Owner/my-dataset
 
 # 预检 LFS 指针、.gitattributes 风险与基础格式健康（可选加 --deep）
 aistudio-guard check ./processed --deep --format table
 ```
 
+检查报错时先修复数据。`upload` 和 `sync --apply` 不会自动执行 `check --deep`。
+
 ### 2. 受保护上传与增量同步
 
 ```bash
-# 受保护上传：跳过未变更文件 + SQLite WAL 断点续传 + 上传后严格 SHA 校验 + 加密回执
+# 受保护上传：跳过未变更文件 + SQLite WAL 断点续传 + 上传后严格 SHA 校验 + 摘要回执
 aistudio-guard upload ./processed \
   --skip-unchanged --state-file .upload-state.sqlite3 --resume \
   --verify --receipt upload-receipt.json
@@ -98,8 +100,8 @@ aistudio-guard lock ./processed --output dataset.lock.json
 aistudio-guard lock --verify dataset.lock.json --remote
 
 # 并发增量拉取（拦截 LFS 指针 + 逐文件 SHA 校验后原子落盘）与远端浏览
-aistudio-guard pull ./local_copy --repo-id <owner>/<dataset-repo> --workers 8
-aistudio-guard ls --prefix data/ --format table
+aistudio-guard pull ./local_copy --repo-id Owner/my-dataset --workers 8
+aistudio-guard ls --repo-id Owner/my-dataset --prefix data/ --format table
 ```
 
 > [!TIP]
@@ -133,9 +135,11 @@ guard = GuardClient("Owner/my-dataset", branch="master", workers=8)
 
 # 1. 本地预检与增量同步计划
 findings = guard.check("./processed", deep=True, remote=False)
+if any(f.severity == "error" for f in findings):
+    raise SystemExit("数据检查未通过，请先处理错误")
 plan = guard.plan_sync("./processed")
 
-# 2. 受保护上传（SQLite WAL 断点续传 + 快照绑定加密回执）
+# 2. 受保护上传（SQLite WAL 断点续传 + 快照绑定摘要回执）
 uploaded = guard.upload(
     "./processed",
     skip_unchanged=True,
@@ -177,7 +181,7 @@ repos:
 
 ## 核心保障
 
-1. **上传前预检**：目标冲突、远端 SHA 漂移、误传 `.gitattributes`、本地 LFS 指针与损坏 JSONL/CSV 全部在写入前拦截。
+1. **上传前预检**：上传前检查目标冲突和远端 SHA，拦截本地 LFS 指针与误传的 `.gitattributes`。
 2. **Git LFS 两阶段防护与回滚**：修改远端 `.gitattributes` 需经预览与 SHA-256 manifest 授权，写失败自动回滚。
 3. **TOCTOU 本地快照保护**：绑定源文件身份（`dev/ino/size/mtime/ctime`），上传期间文件被篡改立即以退出码 `30` 中止。
 4. **上传后严格校验**：逐文件核对字节数、`is_lfs=False`、非指针正文与精确 Git blob SHA；失败项自动从断点续传状态中驱逐。

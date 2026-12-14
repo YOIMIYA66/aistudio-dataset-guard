@@ -18,7 +18,7 @@
 
 Zero runtime dependencies beyond `requests` (Python 3.9–3.13), strictly typed (`mypy --strict`, PEP 561 `py.typed`), and 100% backwards-compatible with the legacy single-script workflow.
 
-- **Correctness**: Blocks Git LFS pointers, malformed JSONL/CSV, and `.gitattributes` hazards before writing; verifies remote size, non-pointer content, and exact Git blob SHA after upload.
+- **Correctness**: Run `check --deep` to validate JSONL and CSV files. Use `--verify` to check the size, LFS status, and Git blob SHA of uploaded files.
 - **Reliability**: TOCTOU local snapshot binding, SQLite WAL resume state, incremental delta sync, and SHA-256 manifest-authorized cleanup.
 - **Performance**: Streaming large-file handling, remote tree-index preflight batching, and concurrent verification/pull.
 - **Simplicity**: Unified CLI, typed Python SDK, and official [GitHub Marketplace Action](https://github.com/marketplace/actions/ai-studio-dataset-guard).
@@ -50,9 +50,11 @@ export AISTUDIO_ACCESS_TOKEN="your_token_here"
 
 ## Quick Start
 
+Replace `Owner/my-dataset` with your repository ID. Resolve check errors before uploading. Neither `upload` nor `sync --apply` runs `check --deep` automatically.
+
 ```bash
 # 1. Initialize project defaults & run read-only preflight checks
-aistudio-guard init ./processed --repo-id <owner>/<dataset-repo>
+aistudio-guard init ./processed --repo-id Owner/my-dataset
 aistudio-guard check ./processed --deep --format table
 
 # 2. Guarded upload (skip unchanged + SQLite WAL resume + strict SHA verify + receipt)
@@ -68,7 +70,7 @@ aistudio-guard sync ./processed --apply --verify
 aistudio-guard verify ./processed --cache-file .digest-cache.sqlite3
 aistudio-guard lock ./processed --output dataset.lock.json
 aistudio-guard lock --verify dataset.lock.json --remote
-aistudio-guard pull ./local_copy --repo-id <owner>/<dataset-repo> --workers 8
+aistudio-guard pull ./local_copy --repo-id Owner/my-dataset --workers 8
 ```
 
 Pass `--json` to any subcommand to emit exactly one machine-readable JSON document on `stdout` while routing diagnostics to `stderr` with mandatory token redaction.
@@ -95,6 +97,8 @@ from aistudio_dataset_guard import GuardClient
 
 guard = GuardClient("Owner/my-dataset", branch="master", workers=8)
 findings = guard.check("./processed", deep=True, remote=False)
+if any(f.severity == "error" for f in findings):
+    raise SystemExit("Resolve dataset errors before uploading")
 plan = guard.plan_sync("./processed")
 uploaded = guard.upload(
     "./processed",
@@ -122,7 +126,7 @@ For automated PR audits, SARIF upload, and sticky PR comments, see [docs/github-
 
 ## Safety Guarantees
 
-1. **Preflight Checks**: Blocks local Git LFS pointers, `.gitattributes` accidents, malformed JSON/JSONL/CSV, and remote overwrite conflicts before any write.
+1. **Preflight Checks**: Blocks local Git LFS pointers, `.gitattributes` accidents, and remote overwrite conflicts before any write.
 2. **TOCTOU Snapshot Binding**: Binds local file identities before remote preflight so files modified mid-run abort with exit code `30`.
 3. **Controlled `.gitattributes` Edits**: Requires preview + SHA-256 manifest authorization and rolls back automatically on write failure.
 4. **Post-Upload Verification**: Concurrently verifies remote byte sizes, `is_lfs=False`, non-pointer content, and exact Git blob SHA; evicts failed items from resume state.
