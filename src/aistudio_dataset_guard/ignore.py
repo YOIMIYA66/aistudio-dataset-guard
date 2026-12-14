@@ -245,6 +245,7 @@ Thumbs.db
 __pycache__/
 .ipynb_checkpoints/
 .git/
+.aistudio-guard.toml
 """
 
 
