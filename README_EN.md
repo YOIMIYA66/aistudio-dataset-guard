@@ -146,7 +146,7 @@ drifts = guard.verify_remote_lock("dataset.lock.json")
 ```yaml
 repos:
   - repo: https://github.com/YOIMIYA66/aistudio-dataset-guard
-    rev: v1.6.3
+    rev: v1.6.4
     hooks:
       - id: aistudio-guard-check
 ```
