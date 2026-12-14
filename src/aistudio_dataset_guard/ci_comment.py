@@ -214,6 +214,9 @@ def render_pr_comment(
     score = _as_int(audit.get("score"))
     grade = _as_str(audit.get("grade"), "?")
     ready = bool(audit.get("ready"))
+    effective_regression = regression if regression is not None else _as_dict(audit.get("regression"))
+    if effective_regression and not bool(effective_regression.get("passed", True)):
+        ready = False
     counts = _as_dict(audit.get("counts"))
     profile = _as_dict(audit.get("profile"))
     findings = _as_list(audit.get("findings"))
@@ -279,10 +282,14 @@ def extract_audit_outputs(audit_payload: dict[str, Any]) -> dict[str, str]:
     counts = _as_dict(audit.get("counts"))
     errors = _as_int(counts.get("healthErrors")) + _as_int(counts.get("secretErrors"))
     warnings = _as_int(counts.get("healthWarnings")) + _as_int(counts.get("piiWarnings"))
+    ready = bool(audit.get("ready"))
+    embedded_regression = _as_dict(audit.get("regression"))
+    if embedded_regression and not bool(embedded_regression.get("passed", True)):
+        ready = False
     return {
         "score": str(_as_int(audit.get("score"))),
         "grade": _as_str(audit.get("grade"), "?"),
-        "ready": "true" if bool(audit.get("ready")) else "false",
+        "ready": "true" if ready else "false",
         "errors": str(errors),
         "warnings": str(warnings),
     }

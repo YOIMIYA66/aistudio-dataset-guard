@@ -182,6 +182,7 @@ def _cmd_init_card(rest: list[str]) -> None:
     parser.add_argument(
         "--force", action="store_true", help="Allow overwriting an existing --output file"
     )
+    parser.add_argument("--exclude", action="append", default=[])
     parser.add_argument("--json", action="store_true", help="Emit one JSON report on stdout")
     args = parser.parse_args(rest)
     if args.json:
@@ -189,9 +190,17 @@ def _cmd_init_card(rest: list[str]) -> None:
 
     proj = ignore.load_project_config(Path(args.path) if Path(args.path).exists() else None)
     repo_id = args.repo_id or proj.repo_id
-    card = inspector.generate_dataset_card(Path(args.path), repo_id=repo_id, name=args.name)
+    root = Path(args.path).resolve()
+    out_path = Path(args.output).resolve() if args.output else root / "README.md"
+    excludes = list(proj.ignore) + list(args.exclude or [])
+    card = inspector.generate_dataset_card(
+        Path(args.path),
+        repo_id=repo_id,
+        name=args.name,
+        excludes=excludes,
+        exclude_paths={out_path, root / "dataset.lock.json"},
+    )
     if args.output:
-        out_path = Path(args.output).resolve()
         if out_path.exists() and not args.force:
             die(
                 f"Refusing to overwrite existing file: {out_path}. Pass --force to replace it.",

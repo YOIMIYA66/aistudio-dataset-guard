@@ -31,6 +31,7 @@ from . import (
     profiler,
     quality,
     receipt,
+    regression,
     sanitizer,
     sarif,
     security,
@@ -854,8 +855,19 @@ def compute_readiness_audit(
     near_threshold: int = 3,
     benchmark: Path | None = None,
     check_quality: bool = False,
+    min_score: int = 80,
+    baseline_report: str | Path | dict[str, Any] | None = None,
+    max_score_drop: int = 0,
+    leakage_report: dict[str, Any] | None = None,
+    quality_report: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run deep health check, secret/PII scan, and ML profiler to produce a 0-100 readiness score."""
+
+    if isinstance(min_score, bool) or not isinstance(min_score, int) or not 0 <= min_score <= 100:
+        die(
+            f"--min-score must be an integer between 0 and 100 (got {min_score!r}).",
+            error=UsageError,
+        )
 
     normalized_schema = validators.validate_schema_name(schema)
 
@@ -879,19 +891,19 @@ def compute_readiness_audit(
         )
         resolved_profile = profile if profile is not None else profiler.profile_dataset(files)
 
-    leakage_report: dict[str, Any] | None = None
-    if check_leakage or near_leakage or benchmark is not None:
+    resolved_leakage = leakage_report
+    if resolved_leakage is None and (check_leakage or near_leakage or benchmark is not None):
         benchmark_files = leakage.collect_benchmark_files(benchmark) if benchmark is not None else None
-        leakage_report = leakage.detect_split_leakage(
+        resolved_leakage = leakage.detect_split_leakage(
             files,
             near_duplicate=near_leakage,
             near_threshold=near_threshold,
             benchmark_files=benchmark_files,
         )
 
-    quality_report: dict[str, Any] | None = None
-    if check_quality:
-        quality_report = quality.analyze_dataset_quality(files)
+    resolved_quality = quality_report
+    if resolved_quality is None and check_quality:
+        resolved_quality = quality.analyze_dataset_quality(files)
 
     if health_findings is None:
         extra_health: list[models.HealthFinding] = []
@@ -899,10 +911,10 @@ def compute_readiness_audit(
             extra_health.extend(validators.validate_dataset_schema(files, schema=normalized_schema))
         if check_media:
             extra_health.extend(validators.validate_multimodal_references(files))
-        if leakage_report is not None:
-            extra_health.extend(leakage.leakage_to_findings(leakage_report))
-        if quality_report is not None:
-            extra_health.extend(quality.quality_to_findings(quality_report))
+        if resolved_leakage is not None:
+            extra_health.extend(leakage.leakage_to_findings(resolved_leakage))
+        if resolved_quality is not None:
+            extra_health.extend(quality.quality_to_findings(resolved_quality))
         if extra_health:
             resolved_health = resolved_health + extra_health
 
@@ -939,7 +951,6 @@ def compute_readiness_audit(
     result: dict[str, Any] = {
         "score": score,
         "grade": grade,
-        "ready": score >= 80 and health_errors == 0 and secret_errors == 0,
         "counts": {
             "healthErrors": health_errors,
             "healthWarnings": health_warnings,
@@ -951,10 +962,47 @@ def compute_readiness_audit(
         "findings": [f.as_dict() for f in all_findings],
         "_finding_objects": all_findings,
     }
-    if leakage_report is not None:
-        result["leakage"] = leakage_report
-    if quality_report is not None:
-        result["quality"] = {k: v for k, v in quality_report.items() if k != "findings"}
+    if resolved_leakage is not None:
+        result["leakage"] = resolved_leakage
+    if resolved_quality is not None:
+        result["quality"] = {k: v for k, v in resolved_quality.items() if k != "findings"}
+
+    reg_result: dict[str, Any] | None = None
+    if baseline_report is not None:
+        baseline_payload = (
+            baseline_report
+            if isinstance(baseline_report, dict)
+            else regression.load_audit_report(Path(baseline_report))
+        )
+        reg_result = regression.compare_audit_reports(
+            baseline_payload, result, max_score_drop=max_score_drop
+        )
+        result["regression"] = reg_result
+
+    base_ready = score >= 80 and health_errors == 0 and secret_errors == 0
+    score_threshold_passed = score >= min_score
+    regression_passed = True if reg_result is None else bool(reg_result["passed"])
+
+    blocking_reasons: list[str] = []
+    if health_errors > 0:
+        blocking_reasons.append(f"{health_errors} health error(s) must be resolved before upload")
+    if secret_errors > 0:
+        blocking_reasons.append(f"{secret_errors} secret/PII error(s) must be resolved before upload")
+    if not score_threshold_passed:
+        blocking_reasons.append(
+            f"readiness score {score}/100 is below --min-score {min_score}"
+        )
+    if not regression_passed and reg_result is not None:
+        blocking_reasons.extend(str(reason) for reason in reg_result.get("reasons", []))
+
+    result["baseReady"] = base_ready
+    result["minScore"] = min_score
+    result["scoreThresholdPassed"] = score_threshold_passed
+    result["regressionPassed"] = regression_passed
+    result["blockingReasons"] = blocking_reasons
+    result["ready"] = (
+        health_errors == 0 and secret_errors == 0 and score_threshold_passed and regression_passed
+    )
     return result
 
 
@@ -966,7 +1014,14 @@ def render_audit_html(audit: dict[str, Any], *, title: str = "AI Studio Dataset 
     ready = bool(audit["ready"])
     profile = audit["profile"]
     counts = audit["counts"]
-    badge_color = "#15803d" if score >= 85 else ("#b45309" if score >= 60 else "#b91c1c")
+    if not ready:
+        badge_color = "#b91c1c"
+    elif score >= 85:
+        badge_color = "#15803d"
+    elif score >= 60:
+        badge_color = "#b45309"
+    else:
+        badge_color = "#b91c1c"
     ready_label = "READY FOR UPLOAD" if ready else "ACTION REQUIRED"
 
     ext_rows = "".join(
@@ -1072,6 +1127,9 @@ def run_local_pipeline(
     near_threshold: int = 3,
     benchmark: Path | None = None,
     check_quality: bool = False,
+    min_score: int = 80,
+    baseline_report: str | Path | None = None,
+    max_score_drop: int = 0,
 ) -> dict[str, Any]:
     """Execute a fail-fast declarative local dataset preparation pipeline."""
 
@@ -1092,12 +1150,16 @@ def run_local_pipeline(
     cached_health: list[models.HealthFinding] | None = None
     cached_scan: dict[str, Any] | None = None
     cached_profile: dict[str, Any] | None = None
+    cached_leakage: dict[str, Any] | None = None
+    cached_quality: dict[str, Any] | None = None
 
     def _invalidate_caches() -> None:
-        nonlocal cached_health, cached_scan, cached_profile
+        nonlocal cached_health, cached_scan, cached_profile, cached_leakage, cached_quality
         cached_health = None
         cached_scan = None
         cached_profile = None
+        cached_leakage = None
+        cached_quality = None
 
     def _rebind() -> None:
         nonlocal active_files
@@ -1166,21 +1228,37 @@ def run_local_pipeline(
             if n and not apply:
                 die(f"Pipeline blocked at step 'scan': {n} secret/PII finding(s).", error=PreflightError)
         elif step == "check":
-            findings = (
-                cached_health
-                if cached_health is not None
-                else inspector.inspect_local_files(
+            if cached_health is not None:
+                findings = cached_health
+            else:
+                if cached_leakage is None and (
+                    check_leakage or near_leakage or benchmark is not None
+                ):
+                    benchmark_files = (
+                        leakage.collect_benchmark_files(benchmark) if benchmark is not None else None
+                    )
+                    cached_leakage = leakage.detect_split_leakage(
+                        active_files,
+                        near_duplicate=near_leakage,
+                        near_threshold=near_threshold,
+                        benchmark_files=benchmark_files,
+                    )
+                if cached_quality is None and check_quality:
+                    cached_quality = quality.analyze_dataset_quality(active_files)
+                findings = inspector.inspect_local_files(
                     active_files,
                     deep=True,
                     schema=normalized_schema,
                     check_media=check_media,
-                    check_leakage=check_leakage,
-                    near_leakage=near_leakage,
-                    near_threshold=near_threshold,
-                    benchmark=benchmark,
-                    check_quality=check_quality,
+                    check_leakage=False,
+                    near_leakage=False,
+                    benchmark=None,
+                    check_quality=False,
                 )
-            )
+                if cached_leakage is not None:
+                    findings = findings + leakage.leakage_to_findings(cached_leakage)
+                if cached_quality is not None:
+                    findings = findings + quality.quality_to_findings(cached_quality)
             cached_health = findings
             errs = [f for f in findings if f.severity != "warning"]
             detail = f"{len(errs)} error(s), {len(findings) - len(errs)} warning(s)"
@@ -1203,6 +1281,11 @@ def run_local_pipeline(
                 near_threshold=near_threshold,
                 benchmark=benchmark,
                 check_quality=check_quality,
+                min_score=min_score,
+                baseline_report=baseline_report,
+                max_score_drop=max_score_drop,
+                leakage_report=cached_leakage,
+                quality_report=cached_quality,
             )
             detail = f"score={audit['score']}/100 grade={audit['grade']}"
             if html_output is not None:
@@ -1232,7 +1315,14 @@ def run_local_pipeline(
                 detail = f"dry-run would write {target.name} ({payload['fileCount']} files)"
         elif step == "card":
             target = card_output or (dataset_dir / "README.md")
-            card_md = inspector.generate_dataset_card(dataset_dir, repo_id=repo_id)
+            lock_target = lock_output or (dataset_dir / "dataset.lock.json")
+            card_md = inspector.generate_dataset_card(
+                dataset_dir,
+                repo_id=repo_id,
+                files=active_files,
+                excludes=excludes,
+                exclude_paths={target.resolve(), lock_target.resolve()},
+            )
             if apply:
                 card_bytes = card_md.encode("utf-8")
                 paths.atomic_write_bytes(target, card_bytes)

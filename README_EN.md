@@ -18,10 +18,10 @@
 
 Zero extra runtime dependencies beyond `requests`, 100% backwards-compatible with the legacy single-script interface and tab-separated output protocol, and strictly typed (`mypy --strict`, PEP 561 `py.typed`).
 
-## What's New in v1.6.1
+## What's New in v1.6.2
 
-- **Pre-Marketplace engineering hardening**: refactored the monolithic `cli.py` into a thin facade plus five cohesive internal command modules (`_cli_common`, `_cli_legacy`, `_cli_remote`, `_cli_audit`, `_cli_prep`) with 100% backwards-compatible exports; upgraded all GitHub Actions and the composite Marketplace Action (`action.yml`) to Node 24 majors (`actions/checkout@v7`, `actions/setup-python@v7`, `actions/upload-artifact@v7`, `actions/download-artifact@v8`, `github/codeql-action/upload-sarif@v4`); expanded `action-dogfood` to exercise `near-leakage`, `benchmark`, and `check-quality`; enforced an 88% CI coverage floor (`pytest-cov`); and refreshed dual-theme system architecture and release workflow diagrams.
-- **v1.6.0 highlights**: zero-dependency 64-bit SimHash + banded LSH near-duplicate leakage & benchmark contamination detection (`--near-leakage`, `--benchmark`) with automatic temporary SQLite spill-to-disk; Unicode BiDi Trojan Source & zero-width poisoning detection/redaction (`scan --redact --apply`); streaming quality probes (`--check-quality`); and full `.jsonl.gz` read/write parity across `convert`, `sample`, `filter`, `split`, and `fix` ([docs/github-action.md](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/docs/github-action.md)).
+- **Verification, audit & Marketplace Action correctness hardening**: standalone `verify` (CLI & SDK) now enforces exact Git blob SHA comparison via streaming cached digests; explicit `--benchmark` paths with zero parseable records now fail loudly with `benchmark_incomplete` instead of silently scoring 100; `--exclude` and `.guardignore` flow end-to-end into streaming Dataset Card generation and SDK `run_pipeline` lockfiles; final audit `ready` verdicts unify `--min-score` and `--baseline-report` across CLI exit code, JSON, HTML, PR comments, and Action outputs; `action.yml` fixes `package-version` + `parquet: 'true'` pip requirement syntax (`aistudio-dataset-guard[parquet]==<ver>`); `leakageRatio` counts affected evaluation rows accurately with `uniqueEvalLeakageRatio`; and `pipeline` reuses leakage/quality caches across `check,audit` while supporting `--baseline-report` / `--max-score-drop`.
+- **v1.6.1 & v1.6.0 highlights**: modular thin `cli.py` facade + five internal command modules; Node 24 GitHub Actions with 88% CI coverage floor; 64-bit SimHash + LSH near-duplicate leakage & benchmark contamination detection with SQLite spill-to-disk; BiDi/zero-width poisoning detection/redaction; streaming quality probes; and full `.jsonl.gz` prep pipeline parity ([docs/github-action.md](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/docs/github-action.md)).
 
 ## Architecture & Guarded Workflow
 
@@ -122,7 +122,7 @@ Add to your dataset repository's `.pre-commit-config.yaml`:
 ```yaml
 repos:
   - repo: https://github.com/YOIMIYA66/aistudio-dataset-guard
-    rev: v1.6.1
+    rev: v1.6.2
     hooks:
       - id: aistudio-guard-check
 ```

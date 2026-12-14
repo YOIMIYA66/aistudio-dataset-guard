@@ -246,7 +246,7 @@ aistudio-guard completion bash   # 也支持 zsh / powershell
 | **弹性传输层** | `client.py`, `config.py`, `paths.py`, `exceptions.py` | HTTP 连接池、远端目录树 $O(D)$ 批量索引、AIMD 自适应并发与在途字节流控、共享 `_RateLimitGate` 429 门控、幂等 SHA-1 写入恢复与确定性退出码 |
 
 > [!TIP]
-> **v1.6.1 冻结版亮点**：在 `v1.6.0` 的零依赖 64-bit SimHash + LSH 近似泄露与评测集污染检测（`--near-leakage` / `--benchmark`）、BiDi/零宽隐形投毒拦截与流式质量探针（`--check-quality`）、全链路 `.jsonl.gz` 清洗闭环基础上，完成 `cli.py` 模块化拆分、全部 GitHub Actions / Marketplace Action 升级至 Node 24（零弃用告警）与端到端自检、CI 88%+ 覆盖率门禁，并刷新亮/暗双主题系统架构与受保护发布流程图（详见 [docs/github-action.md](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/docs/github-action.md)）。
+> **v1.6.2 正确性硬化亮点**：全面修复外部深度复审检出的全部 8 项正确性与一致性问题——独立 `verify`（CLI 与 SDK）强制核验精确 Git blob SHA 并复用摘要缓存；显式 `--benchmark` 空目录/空文件/全坏行不再静默满分而是触发 `benchmark_incomplete` 阻断；`--exclude`/`.guardignore` 完整贯通流式 Dataset Card 与 SDK `run_pipeline` 锁文件；统一 `min_score` 与 `baseline-report` 最终 `ready` 判定贯通 CLI/JSON/HTML/PR 评论/Action；修复 `action.yml` 同时固定版本与开启 Parquet 时的 pip 拼接错误；修正 `leakageRatio` 分子分母口径并消除 `pipeline check,audit` 重复分析（详见 [docs/github-action.md](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/docs/github-action.md)）。
 
 完整模块契约与 `--json` Schema 请参阅 [docs/architecture.md](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/docs/architecture.md)。
 
@@ -301,7 +301,7 @@ ignore = ["*.tmp", ".DS_Store", "__pycache__/"]
 ```yaml
 repos:
   - repo: https://github.com/YOIMIYA66/aistudio-dataset-guard
-    rev: v1.6.1
+    rev: v1.6.2
     hooks:
       - id: aistudio-guard-check
 ```

@@ -29,9 +29,12 @@ from .exceptions import GuardError, UsageError, die
 from .inspector import open_bound_file
 
 SPLITS: tuple[str, ...] = ("train", "val", "test")
+EVAL_SPLITS: tuple[str, ...] = ("val", "test")
 MODES: tuple[str, ...] = ("exact", "normalized", "both")
 FINDING_CODE = "split_leakage"
 BENCHMARK_FINDING_CODE = "benchmark_contamination"
+BENCHMARK_INCOMPLETE_CODE = "benchmark_incomplete"
+BENCHMARK_PARTIAL_SKIP_CODE = "benchmark_partial_skip"
 NEAR_THRESHOLD_MAX = 8
 
 _PAIRS: tuple[tuple[str, str, str], ...] = (
@@ -264,16 +267,21 @@ def _iter_file_records(local_path: Path, repo_path: str, notes: list[str]) -> It
 
 _SPILL_BATCH = 2000
 _SPILL_SCHEMA: tuple[str, ...] = (
-    "CREATE TABLE exact (seq INTEGER PRIMARY KEY, digest BLOB UNIQUE, path TEXT, lineno INTEGER, preview TEXT)",
+    "CREATE TABLE exact ("
+    "seq INTEGER PRIMARY KEY, digest BLOB UNIQUE, path TEXT, lineno INTEGER, preview TEXT, "
+    "count INTEGER, affected INTEGER NOT NULL DEFAULT 0)",
     "CREATE TABLE norm (seq INTEGER PRIMARY KEY, digest BLOB UNIQUE, path TEXT, lineno INTEGER, preview TEXT)",
     "CREATE TABLE variants (digest BLOB, exact BLOB, PRIMARY KEY (digest, exact))",
     "CREATE TABLE near (seq INTEGER PRIMARY KEY, exact BLOB UNIQUE, fp BLOB, norm BLOB)",
     "CREATE TABLE bands (band INTEGER, value INTEGER, exact BLOB, PRIMARY KEY (band, value, exact))",
 )
 _HIT_TABLES: dict[str, str] = {"exact": "exact", "norm": "norm"}
-_PENDING_INSERTS: dict[str, str] = {
-    "exact": "INSERT OR IGNORE INTO exact VALUES (NULL, ?, ?, ?, ?)",
+_HIT_INSERTS: dict[str, str] = {
+    "exact": "INSERT OR IGNORE INTO exact VALUES (NULL, ?, ?, ?, ?, ?, 0)",
     "norm": "INSERT OR IGNORE INTO norm VALUES (NULL, ?, ?, ?, ?)",
+}
+_PENDING_INSERTS: dict[str, str] = {
+    **_HIT_INSERTS,
     "variants": "INSERT OR IGNORE INTO variants VALUES (?, ?)",
     "near": "INSERT OR IGNORE INTO near VALUES (NULL, ?, ?, ?)",
     "bands": "INSERT OR IGNORE INTO bands VALUES (?, ?, ?)",
@@ -286,11 +294,16 @@ class _SplitIndex:
     Records live in dicts until ``records`` exceeds ``max_memory_records``, after which everything is
     flushed to a temporary SQLite database (and later rows are batched into it) with identical query
     semantics. Call :meth:`close` (or use the index as a context manager) to drop the temp files.
+
+    Occurrence counts per exact digest and the set of digests flagged by :meth:`mark_affected` are
+    stored alongside the digests, so they respect the same memory bound.
     """
 
     __slots__ = (
+        "affected",
         "bands",
         "exact",
+        "exact_counts",
         "files",
         "near",
         "norm",
@@ -299,6 +312,7 @@ class _SplitIndex:
         "_conn",
         "_max_memory_records",
         "_near_threshold",
+        "_pending_counts",
         "_pending_hits",
         "_pending_near",
         "_pending_rows",
@@ -312,6 +326,8 @@ class _SplitIndex:
         self, *, max_memory_records: int = 200_000, near_threshold: int | None = None
     ) -> None:
         self.exact: dict[bytes, _Hit] = {}
+        self.exact_counts: dict[bytes, int] = {}
+        self.affected: set[bytes] = set()
         self.norm: dict[bytes, _Hit] = {}
         self.variants: dict[bytes, bytes | set[bytes]] = {}
         self.near: dict[bytes, tuple[int, bytes | None]] = {}
@@ -327,6 +343,7 @@ class _SplitIndex:
         self._pending_hits: dict[str, dict[bytes, _Hit]] = {}
         self._pending_variants: dict[bytes, set[bytes]] = {}
         self._pending_near: dict[bytes, tuple[int, bytes | None]] = {}
+        self._pending_counts: dict[bytes, int] = {}
         self._spilled = False
 
     def __enter__(self) -> _SplitIndex:
@@ -346,6 +363,7 @@ class _SplitIndex:
         self._pending_hits.clear()
         self._pending_variants.clear()
         self._pending_near.clear()
+        self._pending_counts.clear()
         try:
             if conn is not None:
                 conn.close()
@@ -364,10 +382,7 @@ class _SplitIndex:
                 conn.execute(statement)
             conn.execute("BEGIN")
             for table in ("exact", "norm"):
-                conn.executemany(
-                    f"INSERT INTO {_HIT_TABLES[table]} VALUES (NULL, ?, ?, ?, ?)",
-                    self._hit_rows(table),
-                )
+                conn.executemany(_HIT_INSERTS[table], self._hit_rows(table))
             conn.executemany(
                 "INSERT INTO variants VALUES (?, ?)",
                 (
@@ -391,6 +406,11 @@ class _SplitIndex:
                     for exact in digests
                 ),
             )
+            if self.affected:
+                conn.executemany(
+                    "UPDATE exact SET affected = 1 WHERE digest = ?",
+                    ((digest,) for digest in self.affected),
+                )
             conn.execute("COMMIT")
         except BaseException:
             if conn is not None:
@@ -401,6 +421,8 @@ class _SplitIndex:
         self._tmpdir = tmpdir
         self._spilled = True
         self.exact = {}
+        self.exact_counts = {}
+        self.affected = set()
         self.norm = {}
         self.variants = {}
         self.near = {}
@@ -409,20 +431,28 @@ class _SplitIndex:
     def _hit_rows(self, table: str) -> Iterator[tuple[Any, ...]]:
         hits = self.exact if table == "exact" else self.norm
         for digest, (path, lineno, preview) in hits.items():
-            yield digest, path, lineno, preview
+            if table == "exact":
+                yield digest, path, lineno, preview, self.exact_counts.get(digest, 1)
+            else:
+                yield digest, path, lineno, preview
 
     def _flush_pending(self) -> None:
         conn = self._conn
-        if conn is None or not self._pending_rows:
+        if conn is None or not (self._pending_rows or self._pending_counts):
             return
         conn.execute("BEGIN")
         for table, rows in self._pending_rows.items():
             conn.executemany(_PENDING_INSERTS[table], rows)
+        conn.executemany(
+            "UPDATE exact SET count = count + ? WHERE digest = ?",
+            ((extra, digest) for digest, extra in self._pending_counts.items()),
+        )
         conn.execute("COMMIT")
         self._pending_rows.clear()
         self._pending_hits.clear()
         self._pending_variants.clear()
         self._pending_near.clear()
+        self._pending_counts.clear()
 
     def _queue(self, table: str, row: tuple[Any, ...]) -> None:
         self._pending_rows.setdefault(table, []).append(row)
@@ -435,7 +465,7 @@ class _SplitIndex:
             hits[digest] = hit
             return
         self._pending_hits.setdefault(table, {})[digest] = hit
-        self._queue(table, (digest, hit[0], hit[1], hit[2]))
+        self._queue(table, (digest, hit[0], hit[1], hit[2], 1) if table == "exact" else (digest, *hit))
 
     def _get_hit(self, table: str, digest: bytes) -> _Hit | None:
         if self._conn is None:
@@ -476,6 +506,30 @@ class _SplitIndex:
 
     def count_norm(self) -> int:
         return self._count("norm")
+
+    def mark_affected(self, exact: bytes) -> None:
+        """Flag every occurrence of ``exact`` as leaked; repeated calls are idempotent."""
+
+        if self._conn is None:
+            if exact in self.exact:
+                self.affected.add(exact)
+            return
+        self._flush_pending()
+        self._conn.execute("UPDATE exact SET affected = 1 WHERE digest = ?", (exact,))
+
+    def affected_counts(self) -> tuple[int, int]:
+        """Return ``(affected row occurrences, affected unique records)``."""
+
+        if self._conn is None:
+            return (
+                sum(self.exact_counts.get(exact, 1) for exact in self.affected),
+                len(self.affected),
+            )
+        self._flush_pending()
+        row = self._conn.execute(
+            "SELECT COALESCE(SUM(count), 0), COUNT(*) FROM exact WHERE affected = 1"
+        ).fetchone()
+        return int(row[0]), int(row[1])
 
     def get_exact(self, digest: bytes) -> _Hit | None:
         return self._get_hit("exact", digest)
@@ -530,6 +584,12 @@ class _SplitIndex:
         exact = _digest(stripped)
         if self._get_hit("exact", exact) is None:
             self._insert_hit("exact", exact, (repo_path, lineno, self._preview(stripped)))
+        elif self._conn is None:
+            self.exact_counts[exact] = self.exact_counts.get(exact, 1) + 1
+        else:
+            self._pending_counts[exact] = self._pending_counts.get(exact, 0) + 1
+            if len(self._pending_counts) >= _SPILL_BATCH:
+                self._flush_pending()
         folded = normalize_text(stripped) if normalized or self._near_threshold is not None else ""
         norm = _digest(folded) if folded else None
         if normalized and norm is not None:
@@ -610,19 +670,27 @@ def _variants_overlap(left: bytes | set[bytes] | None, right: bytes | set[bytes]
     return not left_set.isdisjoint(right_set)
 
 
+def _variant_set(variants: bytes | set[bytes] | None) -> set[bytes]:
+    if variants is None:
+        return set()
+    return {variants} if isinstance(variants, bytes) else variants
+
+
 def _iter_normalized_overlap(
     left: _SplitIndex, right: _SplitIndex, *, skip_exact: bool
-) -> Iterator[tuple[_Hit, _Hit]]:
+) -> Iterator[tuple[bytes, _Hit, _Hit]]:
+    """Yield ``(norm_digest, source, target)`` for normalized matches on the right side."""
+
     for norm, source, target in _ordered_overlap(left, right, "norm"):
         if skip_exact and _variants_overlap(left.variants_of(norm), right.variants_of(norm)):
             continue
-        yield source, target
+        yield norm, source, target
 
 
 def _iter_near_overlap(
     left: _SplitIndex, right: _SplitIndex, *, near_threshold: int, normalized: bool
-) -> Iterator[tuple[_Hit, _Hit, int]]:
-    """Yield ``(source, target, hamming_distance)`` for right records that only near-match left."""
+) -> Iterator[tuple[_Hit, _Hit, int, bytes]]:
+    """Yield ``(source, target, hamming_distance, target_digest)`` for right records that only near-match left."""
 
     bands, width = _band_layout(near_threshold)
     mask = (1 << width) - 1
@@ -650,7 +718,7 @@ def _iter_near_overlap(
         source = left.get_exact(best[1])
         target = right.get_exact(exact)
         if source is not None and target is not None:
-            yield source, target, best[0]
+            yield source, target, best[0], exact
 
 
 def _add_example(
@@ -693,18 +761,22 @@ def _count_matches(
     if near_duplicate:
         counts["near"] = 0
     if mode != "normalized":
-        for _key, source, target in _ordered_overlap(left, right, "exact"):
+        for digest, source, target in _ordered_overlap(left, right, "exact"):
             counts["exact"] += 1
+            right.mark_affected(digest)
             _add_example(examples, max_examples, pair, "exact", source, target)
     if mode != "exact":
-        for source, target in _iter_normalized_overlap(left, right, skip_exact=mode == "both"):
+        for norm, source, target in _iter_normalized_overlap(left, right, skip_exact=mode == "both"):
             counts["normalized"] += 1
+            for exact in _variant_set(right.variants_of(norm)):
+                right.mark_affected(exact)
             _add_example(examples, max_examples, pair, "normalized", source, target)
     if near_duplicate:
-        for source, target, distance in _iter_near_overlap(
+        for source, target, distance, exact in _iter_near_overlap(
             left, right, near_threshold=near_threshold, normalized=mode != "exact"
         ):
             counts["near"] = counts.get("near", 0) + 1
+            right.mark_affected(exact)
             _add_example(examples, max_examples, pair, "near", source, target, distance)
     counts["total"] = sum(counts.values())
     return counts
@@ -753,9 +825,11 @@ def detect_split_leakage(
     :func:`snapshot.iter_files` are bound on first use, so plain paths work too.
 
     ``near_duplicate`` adds SimHash + LSH near-duplicate matching (``near_threshold`` is the maximum
-    Hamming distance, 0..8). ``benchmark_files`` are compared against the ``train`` records (or every
-    dataset record when no ``train`` split exists) for benchmark contamination. Per-split indexes spill
-    to a temporary SQLite database once they hold more than ``max_memory_records`` records.
+    Hamming distance, 0..8). ``benchmark_files`` (when not ``None``) are compared against the ``train``
+    records (or every dataset record when no ``train`` split exists) for benchmark contamination;
+    ``benchmark["status"]`` reports whether that check completed. ``leakageRatio`` is the share of
+    ``val``/``test`` row occurrences that match another split. Per-split indexes spill to a temporary
+    SQLite database once they hold more than ``max_memory_records`` records.
     """
 
     if mode not in MODES:
@@ -783,8 +857,8 @@ def detect_split_leakage(
         return _SplitIndex(max_memory_records=max_memory_records, near_threshold=near_arg)
 
     indexes: dict[str, _SplitIndex] = {split: _new_index() for split in SPLITS}
-    fallback: _SplitIndex | None = _new_index() if benchmarks and not has_train else None
-    benchmark_index: _SplitIndex | None = _new_index() if benchmarks else None
+    fallback: _SplitIndex | None = _new_index() if benchmark_files is not None and not has_train else None
+    benchmark_index: _SplitIndex | None = _new_index() if benchmark_files is not None else None
     skipped: list[dict[str, str]] = []
     examples: list[dict[str, Any]] = []
 
@@ -819,35 +893,72 @@ def detect_split_leakage(
         benchmark: dict[str, Any] | None = None
         if benchmark_index is not None:
             benchmark_examples: list[dict[str, Any]] = []
+            benchmark_skipped: list[dict[str, str]] = []
+            files_parsed = files_skipped = 0
             for local_path, repo_path in benchmarks:
                 if not _is_supported(repo_path):
-                    skipped.append({"path": repo_path, "reason": "skipped unsupported benchmark file type"})
-                    continue
-                notes = _read_records(local_path, repo_path, [benchmark_index], normalized=normalized)
-                skipped.extend({"path": repo_path, "reason": note} for note in notes)
-            source = indexes["train"] if has_train else fallback
-            if source is not None:
-                benchmark = {
-                    "files": [repo_path for _, repo_path in benchmarks],
-                    "records": benchmark_index.records,
-                    "examples": benchmark_examples,
-                }
-                benchmark.update(
-                    _count_matches(
-                        source,
-                        benchmark_index,
-                        "train_benchmark",
-                        benchmark_examples,
-                        max_examples,
-                        mode=mode,
-                        near_duplicate=near_duplicate,
-                        near_threshold=near_threshold,
+                    files_skipped += 1
+                    benchmark_skipped.append(
+                        {"path": repo_path, "reason": "skipped unsupported benchmark file type"}
                     )
+                    continue
+                records_before = benchmark_index.records
+                notes = _read_records(local_path, repo_path, [benchmark_index], normalized=normalized)
+                if benchmark_index.records > records_before:
+                    files_parsed += 1
+                else:
+                    files_skipped += 1
+                    notes = notes or ["skipped benchmark file with no parseable records"]
+                benchmark_skipped.extend({"path": repo_path, "reason": note} for note in notes)
+            skipped.extend(benchmark_skipped)
+            source = indexes["train"] if has_train else fallback
+            source_records = source.records if source is not None else 0
+            counts: dict[str, int] = {"exact": 0, "normalized": 0, "total": 0}
+            if near_duplicate:
+                counts["near"] = 0
+            status: str
+            reason: str | None
+            if not benchmarks:
+                status, reason = "incomplete", "no_benchmark_files"
+            elif benchmark_index.records == 0:
+                status, reason = "incomplete", "no_parseable_benchmark_records"
+            elif source_records == 0:
+                status, reason = "incomplete", "no_dataset_records"
+            elif source is not None:
+                counts = _count_matches(
+                    source,
+                    benchmark_index,
+                    "train_benchmark",
+                    benchmark_examples,
+                    max_examples,
+                    mode=mode,
+                    near_duplicate=near_duplicate,
+                    near_threshold=near_threshold,
                 )
+                status, reason = ("contaminated" if counts["total"] > 0 else "clean"), None
+            benchmark = {
+                "status": status,
+                "reason": reason,
+                "files": [repo_path for _, repo_path in benchmarks],
+                "filesFound": len(benchmarks),
+                "filesParsed": files_parsed,
+                "filesSkipped": files_skipped,
+                "records": benchmark_index.records,
+                "comparedDatasetRecords": source_records,
+                "skippedFiles": benchmark_skipped,
+                "examples": benchmark_examples,
+                **counts,
+            }
 
+        affected_eval_records = unique_leaked_eval_records = 0
+        for split in EVAL_SPLITS:
+            affected, unique = indexes[split].affected_counts()
+            affected_eval_records += affected
+            unique_leaked_eval_records += unique
+        total_eval_records = sum(indexes[split].records for split in EVAL_SPLITS)
+        unique_eval_records = sum(indexes[split].count_exact() for split in EVAL_SPLITS)
         total_leaked = sum(counts["total"] for counts in pair_counts.values())
         benchmark_total = int(benchmark["total"]) if benchmark is not None else 0
-        eval_records = indexes["val"].records + indexes["test"].records
         return {
             "mode": mode,
             "splits": {
@@ -860,7 +971,20 @@ def detect_split_leakage(
             },
             "pairCounts": pair_counts,
             "totalLeakedRecords": total_leaked,
-            "leakageRatio": min(1.0, round(total_leaked / eval_records, 4)) if eval_records else 0.0,
+            "leakageRatio": (
+                min(1.0, round(affected_eval_records / total_eval_records, 4))
+                if total_eval_records
+                else 0.0
+            ),
+            "affectedEvalRecords": affected_eval_records,
+            "totalEvalRecords": total_eval_records,
+            "uniqueLeakedEvalRecords": unique_leaked_eval_records,
+            "uniqueEvalRecords": unique_eval_records,
+            "uniqueEvalLeakageRatio": (
+                min(1.0, round(unique_leaked_eval_records / unique_eval_records, 4))
+                if unique_eval_records
+                else 0.0
+            ),
             "examples": examples,
             "skippedFiles": skipped,
             "hasLeakage": total_leaked > 0 or benchmark_total > 0,
@@ -915,11 +1039,27 @@ def _format_references(pair_examples: list[dict[str, Any]]) -> str:
     )
 
 
+def _benchmark_path(benchmark: dict[str, Any]) -> str:
+    files = benchmark.get("files")
+    if isinstance(files, list) and files:
+        return str(files[0])
+    return "benchmark"
+
+
+_INCOMPLETE_REASONS: dict[str, str] = {
+    "no_benchmark_files": "no supported benchmark files were found",
+    "no_parseable_benchmark_records": "no records could be parsed from the benchmark files",
+    "no_dataset_records": "the dataset contains no records to compare against",
+}
+
+
 def leakage_to_findings(report: dict[str, Any]) -> list[models.HealthFinding]:
     """Convert a leakage report into findings: ``train``/``test`` leaks are errors, the rest warnings.
 
     Benchmark contamination (``benchmark["total"] > 0``) is always an error with code
-    ``benchmark_contamination``.
+    ``benchmark_contamination``. An explicitly requested benchmark check that could not complete
+    (``benchmark["status"] == "incomplete"``) is an error with code ``benchmark_incomplete``, and a
+    check that skipped some benchmark files is a warning with code ``benchmark_partial_skip``.
     """
 
     pair_counts = report.get("pairCounts")
@@ -949,22 +1089,58 @@ def leakage_to_findings(report: dict[str, Any]) -> list[models.HealthFinding]:
         )
 
     benchmark = report.get("benchmark")
-    if isinstance(benchmark, dict) and int(benchmark.get("total", 0) or 0) > 0:
-        raw_benchmark_examples = benchmark.get("examples")
-        benchmark_examples = [
-            example
-            for example in (raw_benchmark_examples if isinstance(raw_benchmark_examples, list) else [])
-            if isinstance(example, dict)
-        ]
-        message = f"benchmark contamination: {_counts_message(benchmark)}"
-        if benchmark_examples:
-            message = f"{message}. Examples: {_format_references(benchmark_examples[:3])}"
-        findings.append(
-            models.HealthFinding(
-                path=str(benchmark_examples[0]["sourcePath"]) if benchmark_examples else "benchmark",
-                severity="error",
-                code=BENCHMARK_FINDING_CODE,
-                message=message,
+    if isinstance(benchmark, dict):
+        if benchmark.get("status") == "incomplete":
+            reason = str(benchmark.get("reason"))
+            files_found = int(benchmark.get("filesFound", 0) or 0)
+            findings.append(
+                models.HealthFinding(
+                    path=_benchmark_path(benchmark),
+                    severity="error",
+                    code=BENCHMARK_INCOMPLETE_CODE,
+                    message=(
+                        f"benchmark contamination check incomplete ({reason}): "
+                        f"{_INCOMPLETE_REASONS.get(reason, 'the check could not complete')}. "
+                        f"Benchmark cleanliness of the dataset could not be verified "
+                        f"({files_found} benchmark file(s) requested)."
+                    ),
+                )
             )
-        )
+        elif int(benchmark.get("filesSkipped", 0) or 0) > 0:
+            raw_skipped = benchmark.get("skippedFiles")
+            skipped_reasons = "; ".join(
+                f"{entry.get('path')}: {entry.get('reason')}"
+                for entry in (raw_skipped if isinstance(raw_skipped, list) else [])
+                if isinstance(entry, dict)
+            )
+            findings.append(
+                models.HealthFinding(
+                    path=_benchmark_path(benchmark),
+                    severity="warning",
+                    code=BENCHMARK_PARTIAL_SKIP_CODE,
+                    message=(
+                        f"benchmark contamination check skipped {int(benchmark.get('filesSkipped', 0))} "
+                        f"of {int(benchmark.get('filesFound', 0))} benchmark file(s) "
+                        f"({int(benchmark.get('filesParsed', 0))} parsed): {skipped_reasons}"
+                    ),
+                )
+            )
+        if int(benchmark.get("total", 0) or 0) > 0:
+            raw_benchmark_examples = benchmark.get("examples")
+            benchmark_examples = [
+                example
+                for example in (raw_benchmark_examples if isinstance(raw_benchmark_examples, list) else [])
+                if isinstance(example, dict)
+            ]
+            message = f"benchmark contamination: {_counts_message(benchmark)}"
+            if benchmark_examples:
+                message = f"{message}. Examples: {_format_references(benchmark_examples[:3])}"
+            findings.append(
+                models.HealthFinding(
+                    path=str(benchmark_examples[0]["sourcePath"]) if benchmark_examples else "benchmark",
+                    severity="error",
+                    code=BENCHMARK_FINDING_CODE,
+                    message=message,
+                )
+            )
     return findings

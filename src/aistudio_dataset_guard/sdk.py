@@ -303,14 +303,28 @@ class GuardClient:
         *,
         path_in_repo: str | None = None,
         extensions: str | None = None,
+        cache_file: str | Path | None = None,
     ) -> bool:
-        """Verify remote files and .gitattributes without uploading."""
+        """Verify remote files (size, is_lfs, non-pointer, exact Git blob SHA) and .gitattributes."""
 
         files = self._collect(path, path_in_repo)
         token = self._token()
         exts = snapshot.upload_extensions(files, extensions)
+        cache_path = Path(cache_file) if cache_file is not None else None
+        expected_sizes, expected_shas = inspector.compute_expected_file_digests(
+            files,
+            cache_file=cache_path,
+            dataset_root=self._dataset_root(path),
+            workers=self.workers,
+        )
         failures = inspector.verify_files(
-            self.repo_id, files, token, branch=self.branch, workers=self.workers
+            self.repo_id,
+            files,
+            token,
+            expected_sizes=expected_sizes,
+            expected_shas=expected_shas,
+            branch=self.branch,
+            workers=self.workers,
         )
         if not lfs.verify_lfs_rules(self.repo_id, token, exts, branch=self.branch):
             failures += 1
@@ -534,13 +548,17 @@ class GuardClient:
         near_threshold: int = 3,
         benchmark: str | Path | None = None,
         check_quality: bool = False,
+        min_score: int = 80,
         baseline_report: str | Path | dict[str, Any] | None = None,
         max_score_drop: int = 0,
     ) -> dict[str, Any]:
         """Run full readiness audit (deep health + secret/PII scan + stats) returning 0-100 score."""
 
         files = self._collect(path)
-        audit_kwargs: dict[str, Any] = {}
+        audit_kwargs: dict[str, Any] = {
+            "min_score": min_score,
+            "max_score_drop": max_score_drop,
+        }
         if schema is not None:
             audit_kwargs["schema"] = schema
         if check_media:
@@ -554,21 +572,9 @@ class GuardClient:
             audit_kwargs["benchmark"] = Path(benchmark)
         if check_quality:
             audit_kwargs["check_quality"] = True
-        result = pipeline.compute_readiness_audit(files, **audit_kwargs)
         if baseline_report is not None:
-            from . import regression
-
-            base_payload = (
-                baseline_report
-                if isinstance(baseline_report, dict)
-                else regression.load_audit_report(Path(baseline_report))
-            )
-            result["regression"] = regression.compare_audit_reports(
-                base_payload,
-                result,
-                max_score_drop=max_score_drop,
-            )
-        return result
+            audit_kwargs["baseline_report"] = baseline_report
+        return pipeline.compute_readiness_audit(files, **audit_kwargs)
 
     def detect_leakage(
         self,
@@ -640,11 +646,18 @@ class GuardClient:
         near_threshold: int = 3,
         benchmark: str | Path | None = None,
         check_quality: bool = False,
+        min_score: int = 80,
+        baseline_report: str | Path | None = None,
+        max_score_drop: int = 0,
     ) -> dict[str, Any]:
         """Run a declarative local dataset preparation pipeline."""
 
         files = self._collect(local_dir)
-        pipeline_kwargs: dict[str, Any] = {}
+        pipeline_kwargs: dict[str, Any] = {
+            "excludes": list(self.exclude),
+            "min_score": min_score,
+            "max_score_drop": max_score_drop,
+        }
         if schema is not None:
             pipeline_kwargs["schema"] = schema
         if check_media:
@@ -658,6 +671,8 @@ class GuardClient:
             pipeline_kwargs["benchmark"] = Path(benchmark)
         if check_quality:
             pipeline_kwargs["check_quality"] = True
+        if baseline_report is not None:
+            pipeline_kwargs["baseline_report"] = Path(baseline_report)
         return pipeline.run_local_pipeline(
             Path(local_dir),
             files,
@@ -696,7 +711,17 @@ class GuardClient:
     def generate_card(self, local_dir: str | Path, *, name: str | None = None) -> str:
         """Render a Markdown Dataset Card for ``local_dir``."""
 
-        return inspector.generate_dataset_card(Path(local_dir), repo_id=self.repo_id, name=name)
+        root = Path(local_dir)
+        return inspector.generate_dataset_card(
+            root,
+            repo_id=self.repo_id,
+            name=name,
+            excludes=list(self.exclude),
+            exclude_paths={
+                (root / "README.md").resolve(),
+                (root / "dataset.lock.json").resolve(),
+            },
+        )
 
 
 __all__ = ["GuardClient", "PreflightError", "VerificationError"]

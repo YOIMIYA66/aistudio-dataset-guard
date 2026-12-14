@@ -31,7 +31,7 @@ When `--json` is supplied, stdout emits **exactly one** JSON object; progress an
 ```json
 {
   "tool": "aistudio-dataset-guard",
-  "version": "1.6.1",
+  "version": "1.6.2",
   "status": "ok",
   "code": 0,
   "category": null,

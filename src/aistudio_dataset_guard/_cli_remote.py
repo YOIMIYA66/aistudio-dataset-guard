@@ -146,6 +146,10 @@ def _cmd_verify(rest: list[str]) -> None:
     parser.add_argument("--branch")
     parser.add_argument("--workers", type=int)
     parser.add_argument("--exclude", action="append", default=[])
+    parser.add_argument(
+        "--cache-file",
+        help="Optional SQLite (.sqlite3/.db) verifiable digest cache to accelerate repeated verifications",
+    )
     parser.add_argument("--json", action="store_true", help="Emit one JSON report on stdout")
     args = parser.parse_args(rest)
     if args.json:
@@ -164,7 +168,20 @@ def _cmd_verify(rest: list[str]) -> None:
     workers = max(1, args.workers or proj.workers or config.DEFAULT_WORKERS)
     extensions = snapshot.upload_extensions(files, args.extensions or proj.extensions)
 
-    failures = inspector.verify_files(repo_id, files, token, branch=branch, workers=workers)
+    cache_path = receipt.validate_digest_cache_path(Path(args.cache_file)) if args.cache_file else None
+    dataset_root = Path(args.path) if Path(args.path).is_dir() else None
+    expected_sizes, expected_shas = inspector.compute_expected_file_digests(
+        files, cache_file=cache_path, dataset_root=dataset_root, workers=workers
+    )
+    failures = inspector.verify_files(
+        repo_id,
+        files,
+        token,
+        expected_sizes=expected_sizes,
+        expected_shas=expected_shas,
+        branch=branch,
+        workers=workers,
+    )
     lfs_ok = (
         lfs.verify_lfs_rules(repo_id, token, extensions)
         if branch == config.DEFAULT_BRANCH

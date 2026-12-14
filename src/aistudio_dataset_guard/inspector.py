@@ -5,13 +5,13 @@ from __future__ import annotations
 import codecs
 import contextlib
 import csv
+import gzip
 import hashlib
-import io
 import json
 import os
 import re
 import stat
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import IO, Any
@@ -20,6 +20,7 @@ from . import (
     client,
     config,
     formatting,
+    ignore,
     lfs,
     models,
     parquet_io,
@@ -483,44 +484,61 @@ def _infer_usage(repo_path: str) -> str:
     return "dataset"
 
 
-def _count_rows_and_sample(local_path: Path, ext: str) -> tuple[str, dict[str, Any] | None]:
-    if ext == ".jsonl":
-        raw = local_path.read_bytes()
-        try:
-            text = raw.decode("utf-8")
-        except UnicodeDecodeError:
-            return "-", None
-        rows = 0
-        sample: dict[str, Any] | None = None
-        for line in text.splitlines():
-            stripped = line.strip()
-            if not stripped:
+_JSON_INLINE_PARSE_LIMIT_BYTES = 64 * 1024 * 1024
+
+
+def _count_jsonl_stream(handle: IO[str]) -> tuple[str, dict[str, Any] | None]:
+    rows = 0
+    sample: dict[str, Any] | None = None
+    first_line = True
+    for line in handle:
+        if first_line:
+            first_line = False
+            line = line.lstrip("\ufeff")
+        stripped = line.strip()
+        if not stripped:
+            continue
+        rows += 1
+        if sample is None:
+            try:
+                parsed = json.loads(stripped)
+            except json.JSONDecodeError:
                 continue
-            rows += 1
-            if sample is None:
-                try:
-                    parsed = json.loads(stripped)
-                    if isinstance(parsed, dict):
-                        sample = parsed
-                except json.JSONDecodeError:
-                    pass
-        return str(rows), sample
-    if ext == ".csv":
-        raw = local_path.read_bytes()
-        try:
-            text = raw.decode("utf-8")
-        except UnicodeDecodeError:
-            return "-", None
-        try:
-            row_count = sum(1 for _ in csv.reader(io.StringIO(text)))
-        except csv.Error:
-            return "-", None
-        return str(max(row_count - 1, 0)), None
+            if isinstance(parsed, dict):
+                sample = parsed
+    return str(rows), sample
+
+
+def _count_csv_stream(handle: IO[str], *, delimiter: str = ",") -> tuple[str, None]:
+    row_count = 0
+    for _row in csv.reader(handle, delimiter=delimiter):
+        row_count += 1
+    return str(max(row_count - 1, 0)), None
+
+
+def _count_rows_and_sample(local_path: Path, ext: str) -> tuple[str, dict[str, Any] | None]:
+    try:
+        if ext == ".jsonl":
+            with local_path.open("r", encoding="utf-8", errors="strict") as handle:
+                return _count_jsonl_stream(handle)
+        if local_path.name.lower().endswith(".jsonl.gz"):
+            with gzip.open(local_path, "rt", encoding="utf-8", errors="strict") as handle:
+                return _count_jsonl_stream(handle)
+        if ext in (".csv", ".tsv"):
+            with local_path.open("r", encoding="utf-8", newline="") as handle:
+                return _count_csv_stream(handle, delimiter="\t" if ext == ".tsv" else ",")
+    except (UnicodeDecodeError, OSError):
+        return "-", None
+    except csv.Error:
+        return "-", None
+
     if ext == ".json":
-        raw = local_path.read_bytes()
+        if local_path.stat().st_size > _JSON_INLINE_PARSE_LIMIT_BYTES:
+            return "-", None
         try:
-            parsed = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
+            with local_path.open("r", encoding="utf-8") as handle:
+                parsed = json.load(handle)
+        except (UnicodeDecodeError, json.JSONDecodeError, OSError):
             return "-", None
         if isinstance(parsed, list):
             first = parsed[0] if parsed and isinstance(parsed[0], dict) else None
@@ -535,12 +553,28 @@ def generate_dataset_card(
     *,
     repo_id: str | None = None,
     name: str | None = None,
+    files: list[tuple[Path, str]] | None = None,
+    excludes: Sequence[str] | None = None,
+    exclude_paths: Collection[Path] | None = None,
 ) -> str:
     """Scan a local dataset directory and render a structured Markdown Dataset Card."""
 
     root = snapshot.validate_local_upload_root(local_dir)
-    files = snapshot.iter_files(root)
-    if not files:
+    if files is not None:
+        selected = list(files)
+    else:
+        selected = snapshot.iter_files(root)
+        patterns = list(excludes or []) + ignore.load_guardignore(root)
+        if patterns:
+            selected, _ignored = ignore.filter_files(selected, patterns)
+    if exclude_paths:
+        resolved_excludes = {path.resolve() for path in exclude_paths}
+        selected = [
+            (local_path, repo_path)
+            for local_path, repo_path in selected
+            if local_path.resolve() not in resolved_excludes
+        ]
+    if not selected:
         die(f"No files found in directory: {root}", error=UsageError)
 
     dataset_name = name or (repo_id.split("/", 1)[1] if repo_id and "/" in repo_id else root.name)
@@ -551,7 +585,7 @@ def generate_dataset_card(
     tree_lines: list[str] = [f"{dataset_name}/"]
     sample_schema: dict[str, Any] | None = None
 
-    for local_path, repo_path in files:
+    for local_path, repo_path in selected:
         size = local_path.stat().st_size
         total_bytes += size
         ext = Path(repo_path).suffix.lower()
@@ -577,7 +611,7 @@ def generate_dataset_card(
         "## Overview",
         "",
         (
-            f"This dataset contains {len(files)} file(s) ({formatting.human_bytes(total_bytes)} total) "
+            f"This dataset contains {len(selected)} file(s) ({formatting.human_bytes(total_bytes)} total) "
             "prepared for AI Studio / PaddlePaddle community usage. Real files are stored "
             "directly in the dataset Git repository rather than Git LFS pointer files."
         ),
@@ -585,7 +619,7 @@ def generate_dataset_card(
         "## Repository",
         "",
         f"- AI Studio repo_id: `{repo_label}`",
-        f"- Total files: {len(files)}",
+        f"- Total files: {len(selected)}",
         f"- Total size: {formatting.human_bytes(total_bytes)}",
         "",
         "## Directory Structure",
@@ -655,6 +689,35 @@ def precompute_local_digests(
     else:
         hashed = [_hash_one(item) for item in files]
     return dict(hashed)
+
+
+def compute_expected_file_digests(
+    files: list[tuple[Path, str]],
+    *,
+    cache_file: Path | None = None,
+    dataset_root: Path | None = None,
+    workers: int = 1,
+) -> tuple[dict[str, int], dict[str, str]]:
+    """Return expected remote sizes and Git blob SHAs keyed by normalized repo path."""
+
+    normalized = [
+        (local_path, paths.normalize_repo_path(repo_path)) for local_path, repo_path in files
+    ]
+    resolved_cache = receipt.validate_digest_cache_path(cache_file)
+    if resolved_cache is not None:
+        with receipt.open_digest_cache(resolved_cache, dataset_root=dataset_root) as digest_cache:
+            digests = precompute_local_digests(
+                normalized, workers=workers, digest_cache=digest_cache
+            )
+    else:
+        digests = precompute_local_digests(normalized, workers=workers)
+    expected_sizes = {
+        repo_path: size for repo_path, (size, _sha256, _git_sha) in digests.items()
+    }
+    expected_shas = {
+        repo_path: git_sha for repo_path, (_size, _sha256, git_sha) in digests.items()
+    }
+    return expected_sizes, expected_shas
 
 
 def _fetch_remote_contents(repo_id: str, repo_path: str, token: str, branch: str) -> Any:
@@ -948,7 +1011,9 @@ def verify_files(
         pointer = lfs.is_lfs_pointer(client.decode_inline_content(info))
         is_lfs = info.get("is_lfs")
         remote_sha = info.get("sha")
-        sha_ok = expected_sha is None or (isinstance(remote_sha, str) and remote_sha == expected_sha)
+        sha_ok = expected_sha is None or (
+            isinstance(remote_sha, str) and bool(remote_sha) and remote_sha == expected_sha
+        )
         ok = remote_size == local_size and is_lfs is False and not pointer and sha_ok
         status = "OK" if ok else "BAD"
         sha_detail = f"\tsha_match={sha_ok}" if expected_sha is not None else ""
