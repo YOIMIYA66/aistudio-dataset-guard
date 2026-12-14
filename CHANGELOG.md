@@ -8,7 +8,7 @@
 
 ### 修复
 
-- 修复 `sync --apply` 未继承 `.aistudio-guard.toml` 中 `verify = true` 配置的问题：`--verify` 默认改为 `None` 并与 `upload` 共享配置继承逻辑，确保开启默认自动校验时增量同步同样执行远端完整性验证，同时保留 `--verify` / `--no-verify` 显式覆盖（PR #30）。
+- 修复 `sync --apply` 未继承 `.aistudio-guard.toml` 中 `verify = true` 配置的问题：`--verify` 默认改为 `None` 并与 `upload` 共享配置继承逻辑，确保开启默认自动校验时增量同步同样执行远端完整性验证，同时保留 `--verify` 显式启用（PR #30）。
 - 增强 `receipt.py` 锁文件解析与校验（覆盖 `load_receipt()`、`verify_against_lock()` 与 `verify_remote_against_lock()`）：严格拒绝重复文件路径（含 `./` 与反斜杠归一化等价路径）、`fileCount` 数量不一致或非法类型、`schemaVersion` 布尔/无效值及畸形条目，统一抛出 `ManifestAuthError`（退出码 `40`），避免损坏或被篡改的锁文件误判通过（PR #30）。
 
 ### 变更

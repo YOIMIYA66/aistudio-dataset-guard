@@ -169,7 +169,7 @@ def _validate_lock_entries(
     files_list = payload.get("files")
     if not isinstance(files_list, list):
         die(f"Malformed {source}: files must be a list.", error=ManifestAuthError)
-    if "fileCount" in payload and payload["fileCount"] is not None:
+    if "fileCount" in payload:
         file_count = payload["fileCount"]
         if (
             isinstance(file_count, bool)
@@ -211,6 +211,13 @@ def _validate_lock_entries(
                 f"Malformed {source}: duplicate path {normalized!r}.",
                 error=ManifestAuthError,
             )
+        if "size" in entry:
+            size = entry["size"]
+            if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+                die(
+                    f"Malformed {source}: files[{index}].size must be a non-negative integer.",
+                    error=ManifestAuthError,
+                )
         expected[normalized] = entry
     return expected
 
@@ -263,7 +270,7 @@ def verify_against_lock(
         local_path = actual_map[repo_path]
         actual_size = local_path.stat().st_size
         expected_size = entry.get("size")
-        if expected_size is not None and actual_size != int(expected_size):
+        if expected_size is not None and actual_size != expected_size:
             return [
                 {
                     "path": repo_path,

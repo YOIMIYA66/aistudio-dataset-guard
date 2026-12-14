@@ -168,6 +168,12 @@ def _malformed_lock_payloads(
         ("filecount_mismatch", {**payload, "fileCount": 2}),
         ("filecount_bool", {**payload, "fileCount": True}),
         ("filecount_string", {**payload, "fileCount": "1"}),
+        ("filecount_null", {**payload, "fileCount": None}),
+        ("size_string", {**payload, "files": [{**entry, "size": "unknown"}]}),
+        ("size_float", {**payload, "files": [{**entry, "size": 5.9}]}),
+        ("size_bool", {**payload, "files": [{**entry, "size": True}]}),
+        ("size_negative", {**payload, "files": [{**entry, "size": -1}]}),
+        ("size_null", {**payload, "files": [{**entry, "size": None}]}),
         ("non_dict_entry", {**payload, "files": ["train.jsonl"]}),
         ("missing_path_entry", {**payload, "files": [{"size": 1}]}),
         ("empty_path_entry", {**payload, "files": [{**entry, "path": ""}]}),
@@ -193,6 +199,37 @@ def test_malformed_lockfiles_rejected_everywhere(tmp_path: Path) -> None:
 
         code, _out, _err = _run_cli(["lock", str(ds), "--verify", str(lock_path)])
         assert code == ManifestAuthError.exit_code == 40, name
+
+
+def test_lock_verify_rejects_malformed_size_with_json_error(tmp_path: Path) -> None:
+    ds, _train, payload, entry = _valid_lock_for_dataset(tmp_path, data=b"12345")
+
+    for name, bad_size in (("size_string", "unknown"), ("size_float", 5.9)):
+        lock_path = tmp_path / f"{name}.lock.json"
+        receipt.write_receipt(
+            lock_path, {**payload, "files": [{**entry, "size": bad_size}]}
+        )
+
+        code, out, _err = _run_cli(
+            ["lock", str(ds), "--verify", str(lock_path), "--json"]
+        )
+        assert code == ManifestAuthError.exit_code == 40, name
+        parsed = json.loads(out)
+        assert parsed["status"] == "error", name
+        assert parsed["code"] == ManifestAuthError.exit_code, name
+
+
+def test_zero_size_and_integer_size_validate(tmp_path: Path) -> None:
+    ds, train, payload, entry = _valid_lock_for_dataset(tmp_path, data=b"12345")
+
+    int_payload = {**payload, "files": [{**entry, "size": 5}]}
+    assert receipt.verify_against_lock([(train, "train.jsonl")], int_payload) == []
+
+    empty = ds / "empty.bin"
+    empty.write_bytes(b"")
+    empty_payload = receipt.build_receipt([(empty, "empty.bin")], repo_id="Owner/ds")
+    assert empty_payload["files"][0]["size"] == 0
+    assert receipt.verify_against_lock([(empty, "empty.bin")], empty_payload) == []
 
 
 def test_init_guardignore_excludes_config_for_upload_and_sync(tmp_path: Path) -> None:
