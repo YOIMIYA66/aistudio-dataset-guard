@@ -152,6 +152,69 @@ def write_receipt(
     return resolved, sha256_bytes(raw)
 
 
+def _validate_lock_entries(
+    payload: dict[str, Any], *, source: str = "lockfile"
+) -> dict[str, dict[str, Any]]:
+    """Validate lockfile payload structure and return entries keyed by normalized repo path."""
+
+    if not isinstance(payload, dict):
+        die(f"Malformed {source}: payload must be a JSON object.", error=ManifestAuthError)
+    if "schemaVersion" in payload:
+        schema_version = payload.get("schemaVersion")
+        if isinstance(schema_version, bool) or schema_version != LOCKFILE_SCHEMA:
+            die(
+                f"Unsupported or malformed {source}: schemaVersion must be {LOCKFILE_SCHEMA}.",
+                error=ManifestAuthError,
+            )
+    files_list = payload.get("files")
+    if not isinstance(files_list, list):
+        die(f"Malformed {source}: files must be a list.", error=ManifestAuthError)
+    if "fileCount" in payload and payload["fileCount"] is not None:
+        file_count = payload["fileCount"]
+        if (
+            isinstance(file_count, bool)
+            or not isinstance(file_count, int)
+            or file_count != len(files_list)
+        ):
+            die(
+                f"Malformed {source}: fileCount={file_count!r} does not match "
+                f"{len(files_list)} file entr{'y' if len(files_list) == 1 else 'ies'}.",
+                error=ManifestAuthError,
+            )
+    expected: dict[str, dict[str, Any]] = {}
+    for index, entry in enumerate(files_list):
+        if not isinstance(entry, dict):
+            die(
+                f"Malformed {source}: files[{index}] must be an object.",
+                error=ManifestAuthError,
+            )
+        raw_path = entry.get("path")
+        if not isinstance(raw_path, str) or not raw_path:
+            die(
+                f"Malformed {source}: files[{index}] is missing a valid path.",
+                error=ManifestAuthError,
+            )
+        try:
+            normalized = paths.normalize_repo_path(raw_path)
+        except UsageError as exc:
+            die(
+                f"Malformed {source}: invalid path {raw_path!r}: {exc}",
+                error=ManifestAuthError,
+            )
+        if not normalized:
+            die(
+                f"Malformed {source}: files[{index}] is missing a valid path.",
+                error=ManifestAuthError,
+            )
+        if normalized in expected:
+            die(
+                f"Malformed {source}: duplicate path {normalized!r}.",
+                error=ManifestAuthError,
+            )
+        expected[normalized] = entry
+    return expected
+
+
 def load_receipt(lock_path: Path) -> dict[str, Any]:
     """Load and validate a lockfile/receipt JSON document."""
 
@@ -166,10 +229,12 @@ def load_receipt(lock_path: Path) -> dict[str, Any]:
         die(f"Unable to parse lockfile {resolved}: {exc}", error=ManifestAuthError)
     if (
         not isinstance(payload, dict)
+        or isinstance(payload.get("schemaVersion"), bool)
         or payload.get("schemaVersion") != LOCKFILE_SCHEMA
         or not isinstance(payload.get("files"), list)
     ):
         die(f"Unsupported or malformed lockfile: {resolved}", error=ManifestAuthError)
+    _validate_lock_entries(payload, source=str(resolved))
     return payload
 
 
@@ -183,11 +248,7 @@ def verify_against_lock(
 ) -> list[dict[str, str]]:
     """Compare local ``files`` against ``lock_payload`` and return a list of drift dicts."""
 
-    expected: dict[str, dict[str, Any]] = {
-        entry["path"]: entry
-        for entry in lock_payload["files"]
-        if isinstance(entry, dict) and "path" in entry
-    }
+    expected = _validate_lock_entries(lock_payload)
     resolved_lock = lock_file_path.resolve() if lock_file_path is not None else None
     actual_map = {
         repo_path: local_path
@@ -251,6 +312,7 @@ def verify_remote_against_lock(
 
     from . import config
 
+    expected = _validate_lock_entries(lock_payload)
     normalized_repo = paths.normalize_repo_id(repo_id)
     remote_entries = (
         client.list_repo_file_entries(normalized_repo, token)
@@ -258,11 +320,6 @@ def verify_remote_against_lock(
         else client.list_repo_file_entries(normalized_repo, token, branch=branch)
     )
     remote_map = {entry["path"]: entry["sha"] for entry in remote_entries}
-    expected: dict[str, dict[str, Any]] = {
-        entry["path"]: entry
-        for entry in lock_payload["files"]
-        if isinstance(entry, dict) and "path" in entry
-    }
     drifts: list[dict[str, str]] = []
 
     for repo_path in sorted(expected):

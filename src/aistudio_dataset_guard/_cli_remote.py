@@ -224,6 +224,7 @@ def _cmd_sync(rest: list[str]) -> None:
     parser.add_argument(
         "--verify",
         action="store_true",
+        default=None,
         help="Verify uploaded files and .gitattributes after --apply",
     )
     parser.add_argument("--json", action="store_true", help="Emit one JSON report on stdout")
@@ -255,6 +256,7 @@ def _cmd_sync(rest: list[str]) -> None:
     branch = args.branch or proj.branch or config.default_branch()
     workers = max(1, args.workers or proj.workers or config.DEFAULT_WORKERS)
     upload_workers = max(1, args.upload_workers or proj.upload_workers or 1)
+    verify_flag = args.verify if args.verify is not None else bool(proj.verify)
 
     cache_path = receipt.validate_digest_cache_path(Path(args.cache_file)) if args.cache_file else None
     if cache_path is not None:
@@ -317,7 +319,7 @@ def _cmd_sync(rest: list[str]) -> None:
         branch=branch,
         workers=workers,
         upload_workers=upload_workers,
-        verify_after=args.verify,
+        verify_after=verify_flag,
         receipt_path=Path(args.receipt) if args.receipt else None,
         extensions=None,
         write_fn=_write_remote_file,
