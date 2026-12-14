@@ -22,8 +22,8 @@ jobs:
             python-version: "3.9"
 
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
 
@@ -36,14 +36,14 @@ jobs:
       - name: Type check with mypy
         run: python -m mypy
 
-      - name: Run offline test suite
-        run: python -m pytest
+      - name: Run offline test suite with coverage gate
+        run: python -m pytest --cov=aistudio_dataset_guard --cov-report=term-missing:skip-covered --cov-fail-under=88
 
   parquet-extra:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -59,7 +59,7 @@ jobs:
   action-dogfood:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Prepare fixture dataset
         run: |
           python - <<'PY'
@@ -67,8 +67,10 @@ jobs:
 
           base = Path("/tmp/action-dogfood-base")
           curr = Path("/tmp/action-dogfood-curr")
+          bench = Path("/tmp/action-dogfood-bench")
           (base / "images").mkdir(parents=True, exist_ok=True)
           (curr / "images").mkdir(parents=True, exist_ok=True)
+          bench.mkdir(parents=True, exist_ok=True)
 
           png_stub = b"\x89PNG\r\n\x1a\n" + b"\x00" * 24
           (base / "images" / "sample.png").write_bytes(png_stub)
@@ -76,8 +78,12 @@ jobs:
 
           r1 = '{"messages":[{"role":"user","content":[{"type":"text","text":"describe this image"},{"type":"image_url","image_url":{"url":"images/sample.png"}}]},{"role":"assistant","content":"A verified PNG fixture."}]}\n'
           r2 = '{"messages":[{"role":"user","content":"summarize the dataset quality checks"},{"role":"assistant","content":"Schema, media integrity, and secret scanning."}]}\n'
+          v1 = '{"messages":[{"role":"user","content":"explain how reproducible lockfiles verify released files"},{"role":"assistant","content":"SHA-256 digests confirm every published artifact matches the local snapshot."}]}\n'
+          b1 = '{"messages":[{"role":"user","content":"compute the prime factorization of ninety-one"},{"role":"assistant","content":"Seven multiplied by thirteen equals ninety-one."}]}\n'
           (base / "train.jsonl").write_bytes(r1.encode("utf-8"))
           (curr / "train.jsonl").write_bytes((r1 + r2).encode("utf-8"))
+          (curr / "val.jsonl").write_bytes(v1.encode("utf-8"))
+          (bench / "eval.jsonl").write_bytes(b1.encode("utf-8"))
           PY
 
       - name: Run composite GitHub Action from local checkout
@@ -86,9 +92,13 @@ jobs:
         with:
           path: /tmp/action-dogfood-curr
           baseline: /tmp/action-dogfood-base
+          benchmark: /tmp/action-dogfood-bench
           min-score: "95"
           schema: openai-chat
           check-media: "true"
+          check-leakage: "true"
+          near-leakage: "true"
+          check-quality: "true"
           package-version: "."
           upload-sarif: "false"
           comment-pr: "false"
@@ -112,13 +122,15 @@ jobs:
           test -s "${HTML_FILE}"
           test -s "${SUMMARY_FILE}"
           grep -q "Dataset Diff" "${SUMMARY_FILE}"
+          grep -q "Cross-Split / Benchmark Leaks" "${SUMMARY_FILE}"
+          grep -q "Quality Probes" "${SUMMARY_FILE}"
 
   wheel-smoke-test:
     runs-on: ubuntu-latest
     needs: test
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 

@@ -364,8 +364,8 @@ def test_action_yml_declares_inputs_and_outputs() -> None:
 
 def test_action_yml_pins_setup_and_upload_actions() -> None:
     text = ACTION_YML.read_text(encoding="utf-8")
-    assert "actions/setup-python@v5" in text
-    assert "github/codeql-action/upload-sarif@v3" in text
+    assert "actions/setup-python@v7" in text
+    assert "github/codeql-action/upload-sarif@v4" in text
 
 
 def test_action_yml_no_input_interpolation_inside_run_blocks() -> None:

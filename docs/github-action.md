@@ -22,7 +22,7 @@ jobs:
   guard:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: YOIMIYA66/aistudio-dataset-guard@v1
 ```
 
@@ -44,7 +44,7 @@ jobs:
   guard:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: YOIMIYA66/aistudio-dataset-guard@v1
         with:
           path: datasets/my-corpus
@@ -86,7 +86,7 @@ jobs:
 | `upload-sarif` | `true` | Upload SARIF to GitHub Code Scanning. |
 | `comment-pr` | `false` | Upsert the sticky PR summary comment on `pull_request` events. |
 | `github-token` | `${{ github.token }}` | Token used for PR commenting. |
-| `package-version` | `''` | PyPI version to install (e.g. `1.6.0`), or `.` for the local checkout. Empty installs the latest release. |
+| `package-version` | `''` | PyPI version to install (e.g. `1.6.1`), or `.` for the local checkout. Empty installs the latest release. |
 | `python-version` | `3.12` | Python version for `actions/setup-python`. |
 | `exclude` | `''` | Newline-separated ignore globs, passed as repeated `--exclude` flags. |
 

@@ -2,11 +2,11 @@
 
 ## Module Map (`src/aistudio_dataset_guard/`)
 
-34 modules across five layers:
+39 modules across five layers:
 
 | Layer | Modules | Responsibility |
 | --- | --- | --- |
-| **CLI & UX** | `cli.py`, `formatting.py`, `reporters.py`, `models.py`, `ci_comment.py` | 22 subcommands, legacy flag compatibility, `difflib` typo suggestions, `--json` single-document reporter with secret redaction, table/ETA formatting, shell completions, and zero-dependency GitHub Actions PR comment / Step Summary renderer |
+| **CLI & UX** | `cli.py`, `_cli_common.py`, `_cli_legacy.py`, `_cli_remote.py`, `_cli_audit.py`, `_cli_prep.py`, `formatting.py`, `reporters.py`, `models.py`, `ci_comment.py` | Thin `cli.py` entry facade delegating to 5 cohesive internal command modules covering 22 subcommands and legacy flag compatibility, `difflib` typo suggestions, `--json` single-document reporter with secret redaction, table/ETA formatting, shell completions, and zero-dependency GitHub Actions PR comment / Step Summary renderer |
 | **SDK & Engine** | `sdk.py`, `engine.py` | High-level `GuardClient` programmatic API with TOCTOU snapshot isolation and concurrent operations; unified snapshot-bound upload & sync execution engine with 16 MiB bounded-memory pre-staging + prefix-verified on-demand streaming and structured `telemetry` |
 | **Transport** | `client.py`, `config.py`, `paths.py` | Pooled `requests.Session` (`pool_maxsize=32`), adaptive retry with `Retry-After` and idempotent SHA-1 recovery, strict forward-slash path normalization, remote directory-tree index (`list_repo_tree_index`), AIMD `AdaptiveConcurrencyController` with a 64 MiB in-flight byte budget, throttle telemetry, and shared `_RateLimitGate` |
 | **Safety & Integrity** | `snapshot.py`, `manifest.py`, `lfs.py`, `verifier.py`, `cleanup.py`, `receipt.py` | Single-`lstat` symlink/reparse & `os.scandir` snapshot binding, two-phase SHA-256 manifests, `.gitattributes` LFS-rule guard, post-upload verification, `dataset.lock.json`, resumable state files, persistent SQLite WAL upload state session (`open_upload_state_writer`), and global verifiable SQLite digest cache (`--cache-file` / `LocalDigestCache`) |
@@ -31,7 +31,7 @@ When `--json` is supplied, stdout emits **exactly one** JSON object; progress an
 ```json
 {
   "tool": "aistudio-dataset-guard",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "status": "ok",
   "code": 0,
   "category": null,

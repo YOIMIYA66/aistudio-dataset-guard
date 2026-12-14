@@ -2,6 +2,21 @@
 
 > 本仓库所有版本更新日志与 GitHub Release 说明统一使用**简体中文**编写，并由 `.github/workflows/publish.yml` 与 CI 测试强制校验。
 
+## 1.6.1
+
+GitHub Marketplace 上架前工程硬化与文档冻结版本：将 90 KB 单体 `cli.py` 无损拆分为薄入口与 5 个高内聚内部命令子模块；把全部 CI 工作流与官方复合 Action 升级至 Node 24 最新稳定大版本并补齐 `v1.6` 新输入自检；在 CI 中新增 `88%` 测试覆盖率红线门禁；并使用 Archify 刷新系统架构图与受保护发布流程图以完整覆盖 `v1.4`–`v1.6` 全部核心能力。保持零额外核心运行时依赖（仅依赖 `requests`），通过 `mypy --strict`（39 个模块）、`ruff` 与 641 项跨平台离线测试验证（总覆盖率 92%）。
+
+### 新增
+
+- 在 `.github/workflows/ci.yml` 中引入 `pytest-cov` 覆盖率红线门禁（`--cov-fail-under=88`），并新增 `tests/test_wave36_v161_freeze_hardening.py` 锁定薄入口 CLI 结构、Node 24 Action 版本、覆盖率门禁与架构图资源完整性。
+- 扩展 CI 中的官方 Action 端到端自检（`action-dogfood`），实测验证 `check-leakage`、`near-leakage`、`benchmark` 与 `check-quality` 输入及 PR 评审评论中的跨切分/评测集泄露与质量探针摘要输出。
+
+### 变更
+
+- 将 `src/aistudio_dataset_guard/cli.py`（原 2,166 行）拆分为薄门面 `cli.py`（170 行）与 `_cli_common.py`、`_cli_legacy.py`、`_cli_remote.py`、`_cli_audit.py`、`_cli_prep.py` 五个内部子模块，对外 100% 保留 `aistudio_dataset_guard.cli:main` 及全部兼容导出与旧版单脚本入口。
+- 将 `action.yml`、`.github/workflows/ci.yml`、`.github/workflows/publish.yml` 与 `docs/github-action.md` 中的官方 Action 全面升级至 Node 24 稳定版本（`actions/checkout@v7`、`actions/setup-python@v7`、`actions/upload-artifact@v7`、`actions/download-artifact@v8`、`github/codeql-action/upload-sarif@v4`），消除 GitHub Runner 的 Node 20 弃用警告。
+- 使用 Archify 刷新 `docs/assets/diagrams/` 中的亮/暗双主题系统架构图与受保护发布流程图，同步更新 `README.md`、`README_EN.md` 与 `docs/architecture.md`（39 个模块）。
+
 ## 1.6.0
 
 LLM 数据防投毒、近似泄露/评测集污染检测与大语料 `.jsonl.gz` 清洗闭环版本：新增零依赖 64-bit SimHash + 分段 LSH 近似泄露检测、本地评测集污染拦截、超大语料自动 SQLite 磁盘溢出保护、BiDi Trojan Source/零宽字符隐形投毒拦截与原子清理、流式语料质量退化探针，以及 `convert`/`sample`/`filter`/`split`/`fix` 全链路 `.jsonl.gz` 读写支持。保持零额外核心运行时依赖（仅依赖 `requests`），通过 `mypy --strict`（34 个模块）、`ruff` 与 638 项跨平台离线测试验证。

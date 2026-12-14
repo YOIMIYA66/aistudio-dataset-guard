@@ -18,11 +18,28 @@
 
 Zero extra runtime dependencies beyond `requests`, 100% backwards-compatible with the legacy single-script interface and tab-separated output protocol, and strictly typed (`mypy --strict`, PEP 561 `py.typed`).
 
-## What's New in v1.6.0
+## What's New in v1.6.1
 
-- **Near-duplicate leakage, benchmark contamination & SQLite spill-to-disk (`--near-leakage`, `--benchmark`)**: zero-dependency 64-bit SimHash + banded LSH catches paraphrased/template-tweaked overlaps across English and CJK splits, blocks benchmark contamination (`benchmark_contamination`), and automatically spills large indexes to temporary SQLite storage to cap memory usage.
-- **Invisible text poisoning & streaming quality probes (`--check-quality`)**: detects and atomically strips Unicode BiDi Trojan Source overrides (`poison_bidi_override`) and zero-width injections (`poison_zero_width`) in `scan --redact --apply`, plus streaming probes for extreme-length OOM outliers, empty responses, boilerplate refusal drift, DPO length bias, and prompt collapse.
-- **Full `.jsonl.gz` data-prep pipeline parity**: `convert`, `sample`, `filter`, `split`, and `fix` now stream-read and atomically write `.jsonl.gz` with TOCTOU binding, 512 MiB decompression-bomb caps, and deterministic `mtime=0` headers across CLI, `GuardClient`, and the official GitHub Marketplace Action ([docs/github-action.md](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/docs/github-action.md)).
+- **Pre-Marketplace engineering hardening**: refactored the monolithic `cli.py` into a thin facade plus five cohesive internal command modules (`_cli_common`, `_cli_legacy`, `_cli_remote`, `_cli_audit`, `_cli_prep`) with 100% backwards-compatible exports; upgraded all GitHub Actions and the composite Marketplace Action (`action.yml`) to Node 24 majors (`actions/checkout@v7`, `actions/setup-python@v7`, `actions/upload-artifact@v7`, `actions/download-artifact@v8`, `github/codeql-action/upload-sarif@v4`); expanded `action-dogfood` to exercise `near-leakage`, `benchmark`, and `check-quality`; enforced an 88% CI coverage floor (`pytest-cov`); and refreshed dual-theme system architecture and release workflow diagrams.
+- **v1.6.0 highlights**: zero-dependency 64-bit SimHash + banded LSH near-duplicate leakage & benchmark contamination detection (`--near-leakage`, `--benchmark`) with automatic temporary SQLite spill-to-disk; Unicode BiDi Trojan Source & zero-width poisoning detection/redaction (`scan --redact --apply`); streaming quality probes (`--check-quality`); and full `.jsonl.gz` read/write parity across `convert`, `sample`, `filter`, `split`, and `fix` ([docs/github-action.md](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/docs/github-action.md)).
+
+## Architecture & Guarded Workflow
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/diagrams/guarded-upload-workflow-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/diagrams/guarded-upload-workflow-light.svg" />
+    <img alt="AI Studio Dataset Guard guarded release workflow" src="https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/diagrams/guarded-upload-workflow-light.svg" width="100%" />
+  </picture>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/diagrams/system-architecture-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/diagrams/system-architecture-light.svg" />
+    <img alt="AI Studio Dataset Guard system architecture" src="https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/diagrams/system-architecture-light.svg" width="100%" />
+  </picture>
+</p>
 
 ## Installation
 
@@ -95,7 +112,7 @@ Add to your dataset repository's `.pre-commit-config.yaml`:
 ```yaml
 repos:
   - repo: https://github.com/YOIMIYA66/aistudio-dataset-guard
-    rev: v1.6.0
+    rev: v1.6.1
     hooks:
       - id: aistudio-guard-check
 ```
