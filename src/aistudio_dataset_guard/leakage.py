@@ -24,7 +24,7 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
-from . import config, models, parquet_io, security, snapshot
+from . import config, models, parquet_io, paths, security, snapshot, validators
 from .exceptions import GuardError, UsageError, die
 from .inspector import open_bound_file
 
@@ -35,7 +35,16 @@ FINDING_CODE = "split_leakage"
 BENCHMARK_FINDING_CODE = "benchmark_contamination"
 BENCHMARK_INCOMPLETE_CODE = "benchmark_incomplete"
 BENCHMARK_PARTIAL_SKIP_CODE = "benchmark_partial_skip"
+TEXT_TEMPLATE_OVERLAP_CODE = "text_template_overlap"
 NEAR_THRESHOLD_MAX = 8
+
+_MEDIA_PREFIX = "__adg_media__:"
+_MEDIA_HASH_CHUNK = 64 * 1024
+_MEDIA_TEXT_INDEX_LIMIT = 50_000
+_MEDIA_TUPLES_PER_TEXT = 8
+
+_MediaTextEntry = tuple[str, int, str]
+_MediaTextIndex = dict[str, dict[tuple[str, ...], _MediaTextEntry]]
 
 _PAIRS: tuple[tuple[str, str, str], ...] = (
     ("train", "test", "train_test"),
@@ -173,8 +182,17 @@ def _near_tokens(text: str) -> list[str]:
 def simhash64(text: str) -> int:
     """Return a deterministic 64-bit SimHash fingerprint of ``text``."""
 
+    media_mask = 0
+    body = text
+    if text.startswith(_MEDIA_PREFIX):
+        header, _, remainder = text.partition("\n")
+        media_mask = int.from_bytes(
+            hashlib.blake2b(header.encode("utf-8"), digest_size=8).digest(),
+            "big",
+        )
+        body = remainder
     weights = [0] * 64
-    for token, weight in Counter(_near_tokens(text)).items():
+    for token, weight in Counter(_near_tokens(body)).items():
         hashed = int.from_bytes(hashlib.blake2b(token.encode("utf-8"), digest_size=8).digest(), "big")
         for bit in range(64):
             weights[bit] += weight if hashed >> bit & 1 else -weight
@@ -182,7 +200,7 @@ def simhash64(text: str) -> int:
     for bit, weight in enumerate(weights):
         if weight > 0:
             fingerprint |= 1 << bit
-    return fingerprint
+    return fingerprint ^ media_mask
 
 
 def hamming_distance64(a: int, b: int) -> int:
@@ -208,7 +226,9 @@ def _segment_root(segment: str) -> str:
     return root.rsplit(".", 1)[0] if "." in root else root
 
 
-def _iter_jsonl(lines: Iterable[bytes], notes: list[str]) -> Iterator[tuple[int, str]]:
+def _iter_jsonl_full(
+    lines: Iterable[bytes], notes: list[str]
+) -> Iterator[tuple[int, str, Any]]:
     invalid = 0
     for lineno, raw in enumerate(lines, start=1):
         text = raw.decode("utf-8")
@@ -222,47 +242,62 @@ def _iter_jsonl(lines: Iterable[bytes], notes: list[str]) -> Iterator[tuple[int,
         except json.JSONDecodeError:
             invalid += 1
             continue
-        yield lineno, canonical_text(record)
+        yield lineno, canonical_text(record), record
     if invalid:
         notes.append(f"skipped {invalid} unparseable JSON line(s)")
 
 
-def _iter_file_records(local_path: Path, repo_path: str, notes: list[str]) -> Iterator[tuple[int, str]]:
+def _iter_jsonl(lines: Iterable[bytes], notes: list[str]) -> Iterator[tuple[int, str]]:
+    for lineno, text, _record in _iter_jsonl_full(lines, notes):
+        yield lineno, text
+
+
+def _iter_file_records_full(
+    local_path: Path, repo_path: str, notes: list[str]
+) -> Iterator[tuple[int, str, Any]]:
     lower = repo_path.lower()
     if lower.endswith(".jsonl.gz"):
         with open_bound_file(local_path, lambda: local_path.open("rb")) as raw:
             with gzip.GzipFile(fileobj=raw) as compressed:
-                yield from _iter_jsonl(compressed, notes)
+                yield from _iter_jsonl_full(compressed, notes)
     elif lower.endswith(".jsonl"):
         with open_bound_file(local_path, lambda: local_path.open("rb")) as handle:
-            yield from _iter_jsonl(handle, notes)
+            yield from _iter_jsonl_full(handle, notes)
     elif lower.endswith(".json"):
         with open_bound_file(local_path, lambda: local_path.open("r", encoding="utf-8-sig")) as handle:
             data = json.load(handle)
         if isinstance(data, list):
             for index, record in enumerate(data, start=1):
-                yield index, canonical_text(record)
+                yield index, canonical_text(record), record
         else:
-            yield 1, canonical_text(data)
+            yield 1, canonical_text(data), data
     elif lower.endswith((".csv", ".tsv")):
         config.ensure_csv_field_size_limit()
         delimiter = "\t" if lower.endswith(".tsv") else ","
         with open_bound_file(
             local_path, lambda: local_path.open("r", encoding="utf-8-sig", newline="")
         ) as handle:
+            header: list[str] | None = None
             for lineno, row in enumerate(csv.reader(handle, delimiter=delimiter), start=1):
                 if lineno == 1:
+                    header = row
                     continue
-                yield lineno, "\t".join(cell.strip() for cell in row)
+                record = dict(zip(header, row)) if header is not None else None
+                yield lineno, "\t".join(cell.strip() for cell in row), record
     elif lower.endswith(".parquet"):
         if not parquet_io.has_pyarrow():
             notes.append("skipped Parquet file: optional dependency pyarrow is not installed")
             return
         try:
             for lineno, record in enumerate(parquet_io.iter_parquet_records(local_path), start=1):
-                yield lineno, canonical_text(record)
+                yield lineno, canonical_text(record), record
         except UsageError as exc:
             notes.append(f"skipped unreadable Parquet file: {exc}")
+
+
+def _iter_file_records(local_path: Path, repo_path: str, notes: list[str]) -> Iterator[tuple[int, str]]:
+    for lineno, text, _record in _iter_file_records_full(local_path, repo_path, notes):
+        yield lineno, text
 
 
 _SPILL_BATCH = 2000
@@ -804,6 +839,204 @@ def _read_records(
     return notes
 
 
+def _dataset_root(local_path: Path, repo_path: str) -> Path:
+    segments = [segment for segment in repo_path.replace("\\", "/").split("/") if segment]
+    root = local_path
+    for _segment in segments:
+        root = root.parent
+    return root
+
+
+def _is_within_root(root: Path, candidate: Path) -> bool:
+    try:
+        common = os.path.commonpath(
+            [os.path.normcase(str(root)), os.path.normcase(str(candidate))]
+        )
+    except ValueError:
+        return False
+    return os.path.normcase(common) == os.path.normcase(str(root))
+
+
+def _hash_media_file(path: Path, root: Path, cache: dict[str, str]) -> str | None:
+    """Return the streaming SHA-256 of a local media file, rejecting links and escapes."""
+
+    try:
+        if path.is_symlink():
+            return None
+        resolved = path.resolve(strict=True)
+    except (OSError, ValueError):
+        return None
+    if not _is_within_root(root, resolved) or not resolved.is_file():
+        return None
+    key = os.path.normcase(str(resolved))
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
+    digest = hashlib.sha256()
+    try:
+        bound = _bind(resolved)
+        with open_bound_file(bound, lambda: bound.open("rb")) as handle:
+            while True:
+                chunk = handle.read(_MEDIA_HASH_CHUNK)
+                if not chunk:
+                    break
+                digest.update(chunk)
+    except OSError:
+        return None
+    hexdigest = digest.hexdigest()
+    cache[key] = hexdigest
+    return hexdigest
+
+
+def _resolve_media_local_path(
+    ref: str,
+    parent_parts: list[str],
+    record_local_path: Path,
+    file_map: dict[str, Path],
+    root: Path,
+) -> Path | None:
+    root_candidate = validators._resolve_relative([], ref)
+    parent_candidate = validators._resolve_relative(parent_parts, ref)
+    for candidate in (root_candidate, parent_candidate):
+        if candidate is not None and candidate in file_map:
+            return file_map[candidate]
+    try:
+        # Collapse ``..`` lexically and keep the symlink itself so it can be rejected downstream.
+        candidate_path = Path(os.path.normpath(str(record_local_path.parent / ref)))
+    except (OSError, ValueError):
+        return None
+    if not _is_within_root(root, candidate_path):
+        return None
+    return candidate_path
+
+
+def _record_media_hashes(
+    record: Any,
+    record_local_path: Path,
+    repo_path: str,
+    file_map: dict[str, Path],
+    root: Path,
+    cache: dict[str, str],
+) -> tuple[str, ...]:
+    if not isinstance(record, dict):
+        return ()
+    normalized_repo_path = paths.normalize_repo_path(repo_path).replace("\\", "/")
+    parent_parts = normalized_repo_path.split("/")[:-1]
+    hashes: set[str] = set()
+    for raw_ref in validators._extract_media_refs(record):
+        ref = raw_ref.strip()
+        if not ref or validators._is_remote_ref(ref) or validators._looks_absolute(ref):
+            continue
+        local = _resolve_media_local_path(ref, parent_parts, record_local_path, file_map, root)
+        if local is None:
+            continue
+        digest = _hash_media_file(local, root, cache)
+        if digest is not None:
+            hashes.add(digest)
+    return tuple(sorted(hashes))
+
+
+def _media_bound_text(text: str, media_hashes: tuple[str, ...]) -> str:
+    if not media_hashes:
+        return text
+    prefix = f"{_MEDIA_PREFIX}{','.join(media_hashes)}"
+    return f"{prefix}\n{text}" if text else prefix
+
+
+def _record_media_text(
+    index: _MediaTextIndex,
+    text: str,
+    media_hashes: tuple[str, ...],
+    repo_path: str,
+    lineno: int,
+    preview: str,
+) -> None:
+    key = normalize_text(text.strip())
+    if not key:
+        return
+    entry = index.get(key)
+    if entry is None:
+        if len(index) >= _MEDIA_TEXT_INDEX_LIMIT:
+            return
+        entry = {}
+        index[key] = entry
+    if media_hashes in entry or len(entry) >= _MEDIA_TUPLES_PER_TEXT:
+        return
+    entry[media_hashes] = (repo_path, lineno, preview)
+
+
+def _text_template_overlap(
+    media_index: dict[str, _MediaTextIndex], max_examples: int
+) -> dict[str, Any]:
+    pair_counts: dict[str, int] = {"train_val": 0, "train_test": 0, "val_test": 0}
+    examples: list[dict[str, Any]] = []
+    for left, right, pair in _PAIRS:
+        left_map = media_index[left]
+        right_map = media_index[right]
+        for text, left_tuples in left_map.items():
+            right_tuples = right_map.get(text)
+            if not right_tuples:
+                continue
+            for left_tuple, (source_path, source_line, preview) in left_tuples.items():
+                left_hashes = set(left_tuple)
+                for right_tuple, (target_path, target_line, _) in right_tuples.items():
+                    if not left_hashes.isdisjoint(right_tuple):
+                        continue
+                    pair_counts[pair] += 1
+                    if len(examples) < max_examples:
+                        examples.append(
+                            {
+                                "pair": pair,
+                                "sourcePath": source_path,
+                                "sourceLine": source_line,
+                                "targetPath": target_path,
+                                "targetLine": target_line,
+                                "preview": preview,
+                            }
+                        )
+    return {
+        "pairCounts": pair_counts,
+        "total": sum(pair_counts.values()),
+        "examples": examples,
+    }
+
+
+def _read_records_multimodal(
+    local_path: Path,
+    repo_path: str,
+    targets: list[_SplitIndex],
+    *,
+    normalized: bool,
+    split: str | None,
+    file_map: dict[str, Path],
+    media_index: dict[str, _MediaTextIndex],
+    cache: dict[str, str],
+) -> list[str]:
+    notes: list[str] = []
+    try:
+        bound = _bind(local_path)
+        root = _dataset_root(bound, repo_path)
+        for lineno, text, record in _iter_file_records_full(bound, repo_path, notes):
+            media_hashes = _record_media_hashes(record, bound, repo_path, file_map, root, cache)
+            indexed = _media_bound_text(text, media_hashes)
+            for target in targets:
+                target.add(indexed, repo_path, lineno, normalized=normalized)
+            if split is not None and media_hashes:
+                _record_media_text(
+                    media_index[split],
+                    text,
+                    media_hashes,
+                    repo_path,
+                    lineno,
+                    security.redact_text(text)[:_PREVIEW_CHARS],
+                )
+    except GuardError:
+        raise
+    except (OSError, EOFError, UnicodeDecodeError, ValueError, csv.Error) as exc:
+        notes.append(f"skipped unreadable file: {exc}")
+    return notes
+
+
 def _is_supported(repo_path: str) -> bool:
     return repo_path.lower().endswith(_SUPPORTED_SUFFIXES)
 
@@ -818,6 +1051,7 @@ def detect_split_leakage(
     near_threshold: int = 3,
     benchmark_files: list[tuple[Path, str]] | None = None,
     max_memory_records: int = 200_000,
+    multimodal_aware: bool = False,
 ) -> dict[str, Any]:
     """Hash every split file and report exact / normalized / near overlaps across ``train`` / ``val`` / ``test``.
 
@@ -830,6 +1064,10 @@ def detect_split_leakage(
     ``benchmark["status"]`` reports whether that check completed. ``leakageRatio`` is the share of
     ``val``/``test`` row occurrences that match another split. Per-split indexes spill to a temporary
     SQLite database once they hold more than ``max_memory_records`` records.
+
+    ``multimodal_aware`` binds each record's identity to the SHA-256 of its referenced local media, so
+    identical text paired with different images is not treated as split leakage; pure-text records keep
+    the legacy behaviour, and distinct-media text templates are reported via ``textTemplateOverlap``.
     """
 
     if mode not in MODES:
@@ -862,6 +1100,14 @@ def detect_split_leakage(
     skipped: list[dict[str, str]] = []
     examples: list[dict[str, Any]] = []
 
+    file_map: dict[str, Path] = {}
+    media_index: dict[str, _MediaTextIndex] = {split: {} for split in SPLITS}
+    media_cache: dict[str, str] = {}
+    if multimodal_aware:
+        for local_path, repo_path in (*files, *benchmarks):
+            key = paths.normalize_repo_path(repo_path)
+            file_map.setdefault(key, local_path)
+
     try:
         for local_path, repo_path in files:
             if not _is_supported(repo_path):
@@ -874,7 +1120,19 @@ def detect_split_leakage(
                 continue
             if split is not None:
                 indexes[split].files.append(repo_path)
-            notes = _read_records(local_path, repo_path, targets, normalized=normalized)
+            if multimodal_aware:
+                notes = _read_records_multimodal(
+                    local_path,
+                    repo_path,
+                    targets,
+                    normalized=normalized,
+                    split=split,
+                    file_map=file_map,
+                    media_index=media_index,
+                    cache=media_cache,
+                )
+            else:
+                notes = _read_records(local_path, repo_path, targets, normalized=normalized)
             skipped.extend({"path": repo_path, "reason": note} for note in notes)
 
         pair_counts: dict[str, dict[str, int]] = {}
@@ -903,7 +1161,21 @@ def detect_split_leakage(
                     )
                     continue
                 records_before = benchmark_index.records
-                notes = _read_records(local_path, repo_path, [benchmark_index], normalized=normalized)
+                if multimodal_aware:
+                    notes = _read_records_multimodal(
+                        local_path,
+                        repo_path,
+                        [benchmark_index],
+                        normalized=normalized,
+                        split=None,
+                        file_map=file_map,
+                        media_index=media_index,
+                        cache=media_cache,
+                    )
+                else:
+                    notes = _read_records(
+                        local_path, repo_path, [benchmark_index], normalized=normalized
+                    )
                 if benchmark_index.records > records_before:
                     files_parsed += 1
                 else:
@@ -959,7 +1231,7 @@ def detect_split_leakage(
         unique_eval_records = sum(indexes[split].count_exact() for split in EVAL_SPLITS)
         total_leaked = sum(counts["total"] for counts in pair_counts.values())
         benchmark_total = int(benchmark["total"]) if benchmark is not None else 0
-        return {
+        report: dict[str, Any] = {
             "mode": mode,
             "splits": {
                 split: {
@@ -990,12 +1262,16 @@ def detect_split_leakage(
             "hasLeakage": total_leaked > 0 or benchmark_total > 0,
             "nearDuplicate": bool(near_duplicate),
             "nearThreshold": near_threshold,
+            "multimodalAware": bool(multimodal_aware),
             "spilledToDisk": any(
                 index.spilled for index in (fallback, benchmark_index, *indexes.values())
                 if index is not None
             ),
             "benchmark": benchmark,
         }
+        if multimodal_aware:
+            report["textTemplateOverlap"] = _text_template_overlap(media_index, max_examples)
+        return report
     finally:
         for index in (fallback, benchmark_index, *indexes.values()):
             if index is not None:
@@ -1140,6 +1416,37 @@ def leakage_to_findings(report: dict[str, Any]) -> list[models.HealthFinding]:
                     path=str(benchmark_examples[0]["sourcePath"]) if benchmark_examples else "benchmark",
                     severity="error",
                     code=BENCHMARK_FINDING_CODE,
+                    message=message,
+                )
+            )
+
+    template_overlap = report.get("textTemplateOverlap")
+    if isinstance(template_overlap, dict):
+        overlap_total = int(template_overlap.get("total", 0) or 0)
+        if overlap_total > 0:
+            raw_template_examples = template_overlap.get("examples")
+            template_examples = [
+                example
+                for example in (
+                    raw_template_examples if isinstance(raw_template_examples, list) else []
+                )
+                if isinstance(example, dict)
+            ]
+            message = (
+                f"multimodal text template overlap across splits: {overlap_total} record pair(s) "
+                "share identical Q&A/label text but reference different media"
+            )
+            if template_examples:
+                message = f"{message}. Examples: {_format_references(template_examples[:3])}"
+            findings.append(
+                models.HealthFinding(
+                    path=(
+                        str(template_examples[0]["sourcePath"])
+                        if template_examples
+                        else "multimodal"
+                    ),
+                    severity="warning",
+                    code=TEXT_TEMPLATE_OVERLAP_CODE,
                     message=message,
                 )
             )

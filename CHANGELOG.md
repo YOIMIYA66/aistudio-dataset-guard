@@ -2,6 +2,21 @@
 
 > 本仓库所有版本更新日志与 GitHub Release 说明统一使用**简体中文**编写，并由 `.github/workflows/publish.yml` 与 CI 测试强制校验。
 
+## 1.6.3
+
+稳定收尾与功能冻结版本：修复多模态数据集开启 `--check-media` 与 `--check-leakage` 时“同问答文本、不同图片”被误判为精确跨切分泄露的缺陷，并将文档定位收敛回「轻量、可靠、可复现的 AI Studio 数据集检查、上传、同步与完整性验证工具」。本版本发布后项目进入功能冻结与稳定维护期。
+
+### 修复
+
+- 修复 `leakage.detect_split_leakage()` 在多模态数据集上仅按文本判重导致“不同图片 + 相同问答/标签”被误判为阻断性 `split_leakage` 的问题：启用 `check_media=True`（或显式传入 `multimodal_aware=True`）时，自动将本地引用媒体文件的流式 SHA-256 绑定至样本身份，并在 `simhash64()` 中通过确定性 64-bit 媒体掩码异或隔离不同图片的近似指纹；同文不同图改为仅输出非阻断 `text_template_overlap` 警告，而不同文件名但字节完全相同的图片仍准确阻断。
+- 在多模态媒体哈希计算路径中统一接入 `open_bound_file()` TOCTOU 绑定读取，并拒绝符号链接与目录越界引用。
+- 在 `inspector.py`、`pipeline.py` 与 `GuardClient.detect_leakage()` 中贯通 `multimodal_aware` 行为，并新增 `tests/test_wave41_v163_leakage_media_aware.py` 覆盖长文本近似泄露、CLI/SDK/Pipeline 端到端与多模态验收场景。
+
+### 变更
+
+- 精简 `README.md` 与 `README_EN.md`，聚焦「检查、上传、同步、校验」四条核心主线，将低频预处理与进阶实验性检查项折叠至次级参考区，降低普通用户的上手与阅读成本。
+- 更新 `pre-commit` 与 GitHub Action 示例版本引用至 `v1.6.3`，无新增 CLI 子命令、无新增 Action 输入项、保持零额外核心运行时依赖（仅依赖 `requests`）。
+
 ## 1.6.2
 
 校验可信度、报告一致性与 GitHub Marketplace 安装修复版本：全面收口外部深度复审定位的全部 8 项正确性与一致性缺陷（独立 `verify` 强制比对 Git blob SHA、空/损坏 `--benchmark` 显式阻断、`--exclude` 贯通流式数据卡与 SDK 流水线、统一审计最终 `ready` 判定、修复 `action.yml` 固定版本叠加 Parquet 的 pip 安装语法、修正泄露率分子分母口径、消除 `pipeline check,audit` 重复扫描并补齐 `pipeline --baseline-report`），并新增 4 组完整回归与验收测试套件。
