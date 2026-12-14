@@ -55,6 +55,24 @@
 
 ---
 
+## 真实产物预览
+
+<p align="center">
+  <img alt="aistudio-guard audit --html 自包含发布就绪度报告" src="https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/screenshots/audit-html-report.png" width="96%" />
+</p>
+<p align="center">
+  <sub><code>aistudio-guard audit --html</code> 生成的零依赖自包含 HTML 就绪度报告：0–100 评分卡、KPI 汇总、扩展名分布、PII 脱敏告警与隐形零宽投毒明细。</sub>
+</p>
+
+<p align="center">
+  <img alt="GitHub Action Sticky PR 评论与增量回归门禁" src="https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/screenshots/pr-sticky-comment.png" width="96%" />
+</p>
+<p align="center">
+  <sub>官方 GitHub Action 渲染的 Sticky PR 评审评论：覆盖跨切分/评测集泄露、质量探针、Findings 明细、<code>Dataset Diff</code> 与 <code>Quality Regression Gate</code> 增量回归门禁。</sub>
+</p>
+
+---
+
 ## 安装与配置
 
 仅依赖 `requests`，无额外重型运行时依赖，支持 Python 3.9 – 3.13（通过 `mypy --strict` 与 Ubuntu / Windows 跨平台 CI 门禁）。
@@ -242,6 +260,24 @@ aistudio-guard completion bash   # 也支持 zsh / powershell
 4. **上传后严格校验与状态驱逐（Post-Upload Verify）**：逐文件核对远端字节数、`is_lfs=False`、正文非 LFS Pointer 与精确 Git blob SHA，并复查 `.gitattributes`；校验失败项自动从断点续传 `completed` 驱逐至 `failed`，回执直接哈希已发送快照字节。
 5. **Manifest SHA-256 授权清理**：`clean` 仅允许删除 manifest 中列明的 `path + sha`；digest 不符、仓库不符或越出授权前缀一律以退出码 `40` 拒绝。
 6. **高并发韧性与可审计输出**：连接池复用、共享 `HTTP 429` 限流门控与 `Retry-After` 退避、幂等 SHA-1 写入恢复、原子文件写入、`--json` 机器契约与全通道 Token 脱敏。
+
+---
+
+## 真实 AI Studio 线上实测基准
+
+以下数据实测于真实飞桨 AI Studio 数据集仓库（`v1.6.1`，Python 3.11 / Windows，默认 `--upload-workers 1` + `--workers 8`，开启 `--verify`、`--state-file .sqlite3` 与 `--cache-file .sqlite3`；官方 `pytest -m live` 2 项线上测试 2.91s 全通过）：
+
+| 实测场景 | 数据规模 | 真实耗时 | 关键遥测与工程表现 |
+| :--- | :--- | :---: | :--- |
+| **首次受保护上传 + 严格校验**（`upload --verify`） | 50 文件 × ~8 KiB（5 子目录） | **138.47 s** | `treeIndexUsed=true`，**省去 50 次远端预检请求**；SQLite WAL 状态库仅 36 KB；0 限流告警 |
+| **零变更二次同步 / 续传**（`--skip-unchanged --resume`） | 同上 50 文件 | **3.66 s** | 0 文件重传，相对冷上传提速 **37.8×** |
+| **增量差量同步**（`sync --apply --verify`） | 改 5 个 + 增 5 个（跳过 45 个） | **42.86 s** | 仅提交并校验 10 个变更文件，相对全量提速 **3.2×** |
+| **零下载远端锁校验**（`lock --verify --remote`） | 55 个远端文件 | **3.83 s** | 免下载正文直接核验全部 Git blob SHA 并精准检出根仓额外文件漂移 |
+| **大分片上传 + 流式溢出 + 校验**（`upload --verify`） | 10 × 2 MiB（20 MiB） | **56.66 s** | 0.35 MiB/s；16 MiB 内存上限自动生效（`stagedInMemoryFiles=8`, `streamedOnDemandFiles=2`） |
+| **8 并发原子拉取校验**（`pull --workers 8`） | 10 × 2 MiB（20 MiB） | **11.60 s** | **1.72 MiB/s**，10/10 文件阻断 LFS 指针并逐文件 SHA 校验后原子落盘 |
+
+> [!NOTE]
+> **线上调优建议**：实测发现 AI Studio 底层 Gitea Contents API 在同一分支并发提交（如 `--upload-workers 8`）时会触发服务端分支锁争用（HTTP 500）。因此生产环境请保持默认的 **`--upload-workers 1`（串行提交零冲突）+ `--workers 8`（预检、校验、远端锁、拉取全并发）** 组合，并在大批量上传时启用 `--state-file .sqlite3 --skip-unchanged --resume`。
 
 ---
 
