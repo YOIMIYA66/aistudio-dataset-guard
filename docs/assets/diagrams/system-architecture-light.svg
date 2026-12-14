@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg viewBox="0 0 1034 882" role="img" lang="zh-CN" aria-labelledby="archify-diagram-title archify-diagram-description" data-preset="classic" data-quality-profile="showcase" data-node-ui="" data-reader-fit="intrinsic-height" data-reader-min-text="7.5" data-reader-primary-text="14" xmlns="http://www.w3.org/2000/svg" width="1034" height="882" data-theme="light" data-archify-bake="static">
+<svg viewBox="0 0 1067 882" role="img" lang="zh-CN" aria-labelledby="archify-diagram-title archify-diagram-description" data-preset="classic" data-quality-profile="showcase" data-node-ui="" data-reader-fit="intrinsic-height" data-reader-min-text="7.5" data-reader-primary-text="14" xmlns="http://www.w3.org/2000/svg" width="1067" height="882" data-theme="light" data-archify-bake="static">
         <title id="archify-diagram-title">AI Studio Dataset Guard 系统架构</title>
         <desc id="archify-diagram-description">由 Archify 生成的架构图。</desc>
         <style><![CDATA[
@@ -323,7 +323,7 @@ svg[data-preset="blueprint"][data-relationship-preview-active] [data-relationshi
 .c-region { fill: rgba(251, 191, 36, 0.05); stroke: #d97706; stroke-dasharray: 8,4; }
 .c-lane { fill: rgba(248, 250, 252, 0.65); stroke: #cbd5e1; stroke-dasharray: 6,6; }
 svg[data-theme="light"] { --bg: #f4f5f7; --grid: #e9edf2; --canvas-dot: #e2e7ec; --text: #111827; --text-muted: #5b6474; --text-dim: #9aa3b2; --text-faint: #6b7280; --panel: #ffffff; --panel-border: #e5e7eb; --lane-fill: rgba(248, 250, 252, 0.65); --lane-stroke: #cbd5e1; --arrow: #64748b; --arrow-emphasis: #059669; --arrow-security: #b43b57; --arrow-dashed: #6d4fc2; --edge-label: #5b6474; --mask: #ffffff; --frontend-fill: rgba(34, 211, 238, 0.15); --frontend-stroke: #0891b2; --backend-fill: rgba(52, 211, 153, 0.18); --backend-stroke: #059669; --database-fill: rgba(167, 139, 250, 0.2); --database-stroke: #7c3aed; --cloud-fill: rgba(251, 191, 36, 0.18); --cloud-stroke: #d97706; --security-fill: rgba(251, 113, 133, 0.15); --security-stroke: #e11d48; --messagebus-fill: rgba(251, 146, 60, 0.15); --messagebus-stroke: #ea580c; --external-fill: rgba(148, 163, 184, 0.18); --external-stroke: #64748b; --toolbar-bg: rgba(255, 255, 255, 0.92); --toolbar-border: #cbd5e1; --toolbar-text: #334155; --toolbar-hover: #ffffff; --toolbar-menu-bg: #ffffff; --reader-accent: #077f9c; }
-]]></style><rect class="archify-bake-background" x="0" y="0" width="1034" height="882" fill="#f4f5f7"/><!-- Definitions -->
+]]></style><rect class="archify-bake-background" x="0" y="0" width="1067" height="882" fill="#f4f5f7"/><!-- Definitions -->
         <defs>
           <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
             <polygon points="0 0, 10 3.5, 0 7" class="m-default" />
@@ -365,228 +365,228 @@ svg[data-node-ui][data-preset="editorial"] :is([data-graph-role="structural-fram
         <rect width="100%" height="100%" fill="url(#grid)" />
 
         <!-- Boundaries (behind everything) -->
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="region" data-composition-frame-id="0" data-composition-frame-label="本地运行时（Python 3.9–3.13 · 仅依赖 requests）" x="42.5" y="176" width="951.5" height="458" rx="12" class="c-region" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="region" data-composition-frame-id="0" data-composition-frame-label="本地运行时（Python 3.9–3.13 · 核心仅依赖 requests · 可选 pyarrow）" x="48" y="176" width="979" height="458" rx="12" class="c-region" stroke-width="1"/>
 
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="security-group" data-composition-frame-id="1" data-composition-frame-label="核心安全与完整性边界" x="364" y="346" width="630" height="110" rx="8" class="c-security-group" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="security-group" data-composition-frame-id="1" data-composition-frame-label="核心安全与完整性边界" x="394" y="346" width="633" height="110" rx="8" class="c-security-group" stroke-width="1"/>
 
         <!-- Connection paths (before components for correct z-order) -->
         <g data-graph-role="automatic-crossover" style="--step:0">
-          <path data-graph-role="automatic-crossover-underlay" d="M 567 108 L 567 206" fill="none" stroke="#ffffff" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="caller" data-edge-to="entry" data-edge-label="命令 / SDK 调用" data-edge-key="0" data-edge-id="c1" data-composition-points="567,108;567,206" data-composition-crossover="halo" data-composition-independent="true" d="M 567 108 L 567 206" class="a-emphasis" data-animate="edge" style="--step:0" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 597 108 L 597 206" fill="none" stroke="#ffffff" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="caller" data-edge-to="entry" data-edge-label="命令 / SDK / Action" data-edge-key="0" data-edge-id="c1" data-composition-points="597,108;597,206" data-composition-crossover="halo" data-composition-independent="true" d="M 597 108 L 597 206" class="a-emphasis" data-animate="edge" style="--step:0" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:1">
-          <path data-graph-role="automatic-crossover-underlay" d="M 551 262 L 304.5 262 Q 296.5 262 296.5 270 L 296.5 380" fill="none" stroke="#ffffff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="entry" data-edge-to="prep" data-edge-label="离线流水线" data-edge-key="1" data-edge-id="c2" data-composition-points="551,262;296.5,262;296.5,380" data-composition-crossover="halo" data-composition-independent="true" d="M 551 262 L 304.5 262 Q 296.5 262 296.5 270 L 296.5 380" class="a-default" data-animate="edge" style="--step:1" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 581 262 L 326 262 Q 318 262 318 270 L 318 380" fill="none" stroke="#ffffff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="entry" data-edge-to="prep" data-edge-label="离线流水线" data-edge-key="1" data-edge-id="c2" data-composition-points="581,262;318,262;318,380" data-composition-crossover="halo" data-composition-independent="true" d="M 581 262 L 326 262 Q 318 262 318 270 L 318 380" class="a-default" data-animate="edge" style="--step:1" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:2">
-          <path data-graph-role="automatic-crossover-underlay" d="M 724 278 L 724 376" fill="none" stroke="#ffffff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="entry" data-edge-to="safety" data-edge-label="预检与快照" data-edge-key="2" data-edge-id="c3" data-composition-points="724,278;724,376" data-composition-crossover="halo" data-composition-independent="true" d="M 724 278 L 724 376" class="a-security" data-animate="edge" style="--step:2" stroke-width="1.5" marker-end="url(#arrowhead-security)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 757 278 L 757 376" fill="none" stroke="#ffffff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="entry" data-edge-to="safety" data-edge-label="预检与快照" data-edge-key="2" data-edge-id="c3" data-composition-points="757,278;757,376" data-composition-crossover="halo" data-composition-independent="true" d="M 757 278 L 757 376" class="a-security" data-animate="edge" style="--step:2" stroke-width="1.5" marker-end="url(#arrowhead-security)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:3">
-          <path data-graph-role="automatic-crossover-underlay" d="M 634 278 L 634 376" fill="none" stroke="#ffffff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="entry" data-edge-to="integrity" data-edge-label="校验 / 锁 / 拉取" data-edge-key="3" data-edge-id="c3b" data-composition-points="634,278;634,376" data-composition-crossover="halo" data-composition-independent="true" d="M 634 278 L 634 376" class="a-security" data-animate="edge" style="--step:3" stroke-width="1.5" marker-end="url(#arrowhead-security)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 664 278 L 664 376" fill="none" stroke="#ffffff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="entry" data-edge-to="integrity" data-edge-label="校验 / 锁 / 拉取" data-edge-key="3" data-edge-id="c3b" data-composition-points="664,278;664,376" data-composition-crossover="halo" data-composition-independent="true" d="M 664 278 L 664 376" class="a-security" data-animate="edge" style="--step:3" stroke-width="1.5" marker-end="url(#arrowhead-security)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:4">
-          <path data-graph-role="automatic-crossover-underlay" d="M 791 436 L 791 554" fill="none" stroke="#ffffff" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="safety" data-edge-to="transport" data-edge-label="授权写入" data-edge-key="4" data-edge-id="c4" data-composition-points="791,436;791,554" data-composition-crossover="halo" data-composition-independent="true" d="M 791 436 L 791 554" class="a-emphasis" data-animate="edge" style="--step:4" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 821 436 L 821 554" fill="none" stroke="#ffffff" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="safety" data-edge-to="transport" data-edge-label="授权写入" data-edge-key="4" data-edge-id="c4" data-composition-points="821,436;821,554" data-composition-crossover="halo" data-composition-independent="true" d="M 821 436 L 821 554" class="a-emphasis" data-animate="edge" style="--step:4" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:5">
-          <path data-graph-role="automatic-crossover-underlay" d="M 604.5 614 L 604.5 732" fill="none" stroke="#ffffff" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="transport" data-edge-to="aistudio" data-edge-label="HTTPS + Retry-After" data-edge-key="5" data-edge-id="c5" data-composition-points="604.5,614;604.5,732" data-composition-crossover="halo" data-composition-independent="true" d="M 604.5 614 L 604.5 732" class="a-emphasis" data-animate="edge" style="--step:5" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 649 614 L 649 732" fill="none" stroke="#ffffff" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="transport" data-edge-to="aistudio" data-edge-label="HTTPS + Retry-After" data-edge-key="5" data-edge-id="c5" data-composition-points="649,614;649,732" data-composition-crossover="halo" data-composition-independent="true" d="M 649 614 L 649 732" class="a-emphasis" data-animate="edge" style="--step:5" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:6">
-          <path data-graph-role="automatic-crossover-underlay" d="M 567 436 L 567 554" fill="none" stroke="#ffffff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="integrity" data-edge-to="transport" data-edge-label="回读 / 拉取校验" data-edge-key="6" data-edge-id="c6" data-composition-points="567,436;567,554" data-composition-crossover="halo" data-composition-independent="true" d="M 567 436 L 567 554" class="a-security" data-animate="edge" style="--step:6" stroke-width="1.5" marker-end="url(#arrowhead-security)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 597 436 L 597 554" fill="none" stroke="#ffffff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="integrity" data-edge-to="transport" data-edge-label="回读 / 拉取校验" data-edge-key="6" data-edge-id="c6" data-composition-points="597,436;597,554" data-composition-crossover="halo" data-composition-independent="true" d="M 597 436 L 597 554" class="a-security" data-animate="edge" style="--step:6" stroke-width="1.5" marker-end="url(#arrowhead-security)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:7">
-          <path data-graph-role="automatic-crossover-underlay" d="M 410 436 L 410 740 Q 410 748 402 748 L 392 748" fill="none" stroke="#ffffff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="integrity" data-edge-to="local_files" data-edge-label="回执 / 锁 / WAL 状态" data-edge-key="7" data-edge-id="c7" data-composition-points="410,436;410,748;392,748" data-composition-crossover="halo" data-composition-independent="true" d="M 410 436 L 410 740 Q 410 748 402 748 L 392 748" class="a-dashed" data-animate="edge" style="--step:7" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 424 420 L 390 420 Q 382 420 382 428 L 382 732" fill="none" stroke="#ffffff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="integrity" data-edge-to="local_files" data-edge-label="回执 / 锁 / WAL 缓存" data-edge-key="7" data-edge-id="c7" data-composition-points="424,420;382,420;382,732" data-composition-crossover="halo" data-composition-independent="true" d="M 424 420 L 390 420 Q 382 420 382 428 L 382 732" class="a-dashed" data-animate="edge" style="--step:7" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:8">
-          <path data-graph-role="automatic-crossover-underlay" d="M 192.5 452 L 192.5 732" fill="none" stroke="#ffffff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="prep" data-edge-to="local_files" data-edge-label="配置 / HTML / SARIF" data-edge-key="8" data-edge-id="c8" data-composition-points="192.5,452;192.5,732" data-composition-crossover="halo" data-composition-independent="true" d="M 192.5 452 L 192.5 732" class="a-dashed" data-animate="edge" style="--step:8" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 206 452 L 206 732" fill="none" stroke="#ffffff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="prep" data-edge-to="local_files" data-edge-label="配置 / HTML / SARIF" data-edge-key="8" data-edge-id="c8" data-composition-points="206,452;206,732" data-composition-crossover="halo" data-composition-independent="true" d="M 206 452 L 206 732" class="a-dashed" data-animate="edge" style="--step:8" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
         </g>
 
         <!-- Components -->
-        <g id="node-caller" data-node-id="caller" data-node-label="开发者 / CI" tabindex="0" role="button" aria-label="聚焦开发者 / CI，CLI · pre-commit · Python, 架构组件" aria-pressed="false" data-node-kind="external" data-node-sublabel="CLI · pre-commit · Python" data-node-context="架构组件">
-          <title>开发者 / CI · CLI · pre-commit · Python · 架构组件</title>
-          <rect x="444.5" y="48" width="176" height="60" rx="8" class="c-mask"/>
-          <rect x="444.5" y="48" width="176" height="60" rx="8" class="c-external" data-animate="node" style="--step:0" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="external" class="semantic-sigil s-external" transform="translate(450.5 54) scale(0.6875)">
+        <g id="node-caller" data-node-id="caller" data-node-label="开发者 / CI" tabindex="0" role="button" aria-label="聚焦开发者 / CI，CLI · GitHub Action · Python, 架构组件" aria-pressed="false" data-node-kind="external" data-node-sublabel="CLI · GitHub Action · Python" data-node-context="架构组件">
+          <title>开发者 / CI · CLI · GitHub Action · Python · 架构组件</title>
+          <rect x="421" y="48" width="256" height="60" rx="8" class="c-mask"/>
+          <rect x="421" y="48" width="256" height="60" rx="8" class="c-external" data-animate="node" style="--step:0" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="external" class="semantic-sigil s-external" transform="translate(427 54) scale(0.6875)">
             <rect x="2.5" y="5" width="8.5" height="8" rx="1.5"/>
             <path d="M8 2.5h5.5V8M13.5 2.5 7.5 8.5"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="532.5" y="76" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">开发者 / CI</text>
-        <text data-detail="context" x="532.5" y="92" class="t-muted" font-size="10.5" text-anchor="middle">CLI · pre-commit · Python</text>
+          <text data-node-label="" data-detail-anchor="" x="549" y="76" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">开发者 / CI</text>
+        <text data-detail="context" x="549" y="92" class="t-muted" font-size="10.5" text-anchor="middle">CLI · GitHub Action · Python</text>
         </g>
 
-        <g id="node-entry" data-node-id="entry" data-node-label="CLI &amp; GuardClient" tabindex="0" role="button" aria-label="聚焦CLI &amp; GuardClient，22 子命令 · --json 单文档契约, 本地运行时（Python 3.9–3.13 · 仅依赖 requests）" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="22 子命令 · --json 单文档契约" data-node-tag="Token 全通道脱敏" data-node-context="本地运行时（Python 3.9–3.13 · 仅依赖 requests）">
-          <title>CLI &amp; GuardClient · 22 子命令 · --json 单文档契约 · 本地运行时（Python 3.9–3.13 · 仅依赖 requests） · Token 全通道脱敏</title>
-          <rect x="551" y="206" width="256" height="72" rx="8" class="c-mask"/>
-          <rect x="551" y="206" width="256" height="72" rx="8" class="c-frontend" data-animate="node" style="--step:1" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(557 212) scale(0.6875)">
+        <g id="node-entry" data-node-id="entry" data-node-label="CLI &amp; GuardClient" tabindex="0" role="button" aria-label="聚焦CLI &amp; GuardClient，22 子命令 · 模块化入口 · --json 契约, 本地运行时（Python 3.9–3.13 · 核心仅依赖 requests · 可选 pyarrow）" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="22 子命令 · 模块化入口 · --json 契约" data-node-tag="Token 全通道脱敏" data-node-context="本地运行时（Python 3.9–3.13 · 核心仅依赖 requests · 可选 pyarrow）">
+          <title>CLI &amp; GuardClient · 22 子命令 · 模块化入口 · --json 契约 · 本地运行时（Python 3.9–3.13 · 核心仅依赖 requests · 可选 pyarrow） · Token 全通道脱敏</title>
+          <rect x="581" y="206" width="256" height="72" rx="8" class="c-mask"/>
+          <rect x="581" y="206" width="256" height="72" rx="8" class="c-frontend" data-animate="node" style="--step:1" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(587 212) scale(0.6875)">
             <rect x="2" y="3" width="12" height="10" rx="2"/>
             <path d="M2 6.5h12"/>
             <circle cx="4.1" cy="4.8" r=".7" class="sigil-fill"/>
             <circle cx="6.3" cy="4.8" r=".7" class="sigil-fill"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="679" y="240" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">CLI &amp; GuardClient</text>
-        <text data-detail="context" x="679" y="256" class="t-muted" font-size="10.5" text-anchor="middle">22 子命令 · --json 单文档契约</text>
-        <text data-detail="fine" x="679" y="270" class="t-frontend" font-size="7" text-anchor="middle">Token 全通道脱敏</text>
+          <text data-node-label="" data-detail-anchor="" x="709" y="240" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">CLI &amp; GuardClient</text>
+        <text data-detail="context" x="709" y="256" class="t-muted" font-size="10.5" text-anchor="middle">22 子命令 · 模块化入口 · --json 契约</text>
+        <text data-detail="fine" x="709" y="270" class="t-frontend" font-size="7" text-anchor="middle">Token 全通道脱敏</text>
         </g>
 
-        <g id="node-prep" data-node-id="prep" data-node-label="离线准备与审计" tabindex="0" role="button" aria-label="聚焦离线准备与审计，audit · scan · fix · filter · split, 本地运行时（Python 3.9–3.13 · 仅依赖 requests）" aria-pressed="false" data-node-kind="backend" data-node-sublabel="audit · scan · fix · filter · split" data-node-tag="零网络依赖" data-node-context="本地运行时（Python 3.9–3.13 · 仅依赖 requests）">
-          <title>离线准备与审计 · audit · scan · fix · filter · split · 本地运行时（Python 3.9–3.13 · 仅依赖 requests） · 零网络依赖</title>
-          <rect x="72.5" y="380" width="240" height="72" rx="8" class="c-mask"/>
-          <rect x="72.5" y="380" width="240" height="72" rx="8" class="c-backend" data-animate="node" style="--step:2" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(78.5 386) scale(0.6875)">
+        <g id="node-prep" data-node-id="prep" data-node-label="离线质检与数据准备" tabindex="0" role="button" aria-label="聚焦离线质检与数据准备，审计 · 泄露/投毒 · 质量探针 · Parquet/Gzip, 本地运行时（Python 3.9–3.13 · 核心仅依赖 requests · 可选 pyarrow）" aria-pressed="false" data-node-kind="backend" data-node-sublabel="审计 · 泄露/投毒 · 质量探针 · Parquet/Gzip" data-node-tag="零网络依赖" data-node-context="本地运行时（Python 3.9–3.13 · 核心仅依赖 requests · 可选 pyarrow）">
+          <title>离线质检与数据准备 · 审计 · 泄露/投毒 · 质量探针 · Parquet/Gzip · 本地运行时（Python 3.9–3.13 · 核心仅依赖 requests · 可选 pyarrow） · 零网络依赖</title>
+          <rect x="78" y="380" width="256" height="72" rx="8" class="c-mask"/>
+          <rect x="78" y="380" width="256" height="72" rx="8" class="c-backend" data-animate="node" style="--step:2" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(84 386) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="192.5" y="414" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">离线准备与审计</text>
-        <text data-detail="context" x="192.5" y="430" class="t-muted" font-size="10.5" text-anchor="middle">audit · scan · fix · filter · split</text>
-        <text data-detail="fine" x="192.5" y="444" class="t-backend" font-size="7" text-anchor="middle">零网络依赖</text>
+          <text data-node-label="" data-detail-anchor="" x="206" y="414" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">离线质检与数据准备</text>
+        <text data-detail="context" x="206" y="430" class="t-muted" font-size="9.8" text-anchor="middle">审计 · 泄露/投毒 · 质量探针 · Parquet/Gzip</text>
+        <text data-detail="fine" x="206" y="444" class="t-backend" font-size="7" text-anchor="middle">零网络依赖</text>
         </g>
 
-        <g id="node-safety" data-node-id="safety" data-node-label="写前安全守卫" tabindex="0" role="button" aria-label="聚焦写前安全守卫，预检 · LFS 两阶段 · TOCTOU · Manifest, 本地运行时（Python 3.9–3.13 · 仅依赖 requests） › 核心安全与完整性边界" aria-pressed="false" data-node-kind="security" data-node-sublabel="预检 · LFS 两阶段 · TOCTOU · Manifest" data-node-context="本地运行时（Python 3.9–3.13 · 仅依赖 requests） › 核心安全与完整性边界">
-          <title>写前安全守卫 · 预检 · LFS 两阶段 · TOCTOU · Manifest · 本地运行时（Python 3.9–3.13 · 仅依赖 requests） › 核心安全与完整性边界</title>
-          <rect x="708" y="376" width="256" height="60" rx="8" class="c-mask"/>
-          <rect x="708" y="376" width="256" height="60" rx="8" class="c-security" data-animate="node" style="--step:3" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(714 382) scale(0.6875)">
+        <g id="node-safety" data-node-id="safety" data-node-label="写前安全守卫" tabindex="0" role="button" aria-label="聚焦写前安全守卫，预检 · LFS 两阶段 · TOCTOU · Manifest, 本地运行时（Python 3.9–3.13 · 核心仅依赖 requests · 可选 pyarrow） › 核心安全与完整性边界" aria-pressed="false" data-node-kind="security" data-node-sublabel="预检 · LFS 两阶段 · TOCTOU · Manifest" data-node-context="本地运行时（Python 3.9–3.13 · 核心仅依赖 requests · 可选 pyarrow） › 核心安全与完整性边界">
+          <title>写前安全守卫 · 预检 · LFS 两阶段 · TOCTOU · Manifest · 本地运行时（Python 3.9–3.13 · 核心仅依赖 requests · 可选 pyarrow） › 核心安全与完整性边界</title>
+          <rect x="741" y="376" width="256" height="60" rx="8" class="c-mask"/>
+          <rect x="741" y="376" width="256" height="60" rx="8" class="c-security" data-animate="node" style="--step:3" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(747 382) scale(0.6875)">
             <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
             <path d="m5.8 8 1.5 1.5 3-3"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="836" y="404" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">写前安全守卫</text>
-        <text data-detail="context" x="836" y="420" class="t-muted" font-size="10.5" text-anchor="middle">预检 · LFS 两阶段 · TOCTOU · Manifest</text>
+          <text data-node-label="" data-detail-anchor="" x="869" y="404" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">写前安全守卫</text>
+        <text data-detail="context" x="869" y="420" class="t-muted" font-size="10.5" text-anchor="middle">预检 · LFS 两阶段 · TOCTOU · Manifest</text>
         </g>
 
-        <g id="node-integrity" data-node-id="integrity" data-node-label="校验与复现引擎" tabindex="0" role="button" aria-label="聚焦校验与复现引擎，verify · lock · receipt · atomic pull, 本地运行时（Python 3.9–3.13 · 仅依赖 requests） › 核心安全与完整性边界" aria-pressed="false" data-node-kind="security" data-node-sublabel="verify · lock · receipt · atomic pull" data-node-context="本地运行时（Python 3.9–3.13 · 仅依赖 requests） › 核心安全与完整性边界">
-          <title>校验与复现引擎 · verify · lock · receipt · atomic pull · 本地运行时（Python 3.9–3.13 · 仅依赖 requests） › 核心安全与完整性边界</title>
-          <rect x="394" y="376" width="256" height="60" rx="8" class="c-mask"/>
-          <rect x="394" y="376" width="256" height="60" rx="8" class="c-security" data-animate="node" style="--step:4" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(400 382) scale(0.6875)">
+        <g id="node-integrity" data-node-id="integrity" data-node-label="校验与复现引擎" tabindex="0" role="button" aria-label="聚焦校验与复现引擎，verify · lock · WAL 回执 · atomic pull, 本地运行时（Python 3.9–3.13 · 核心仅依赖 requests · 可选 pyarrow） › 核心安全与完整性边界" aria-pressed="false" data-node-kind="security" data-node-sublabel="verify · lock · WAL 回执 · atomic pull" data-node-context="本地运行时（Python 3.9–3.13 · 核心仅依赖 requests · 可选 pyarrow） › 核心安全与完整性边界">
+          <title>校验与复现引擎 · verify · lock · WAL 回执 · atomic pull · 本地运行时（Python 3.9–3.13 · 核心仅依赖 requests · 可选 pyarrow） › 核心安全与完整性边界</title>
+          <rect x="424" y="376" width="256" height="60" rx="8" class="c-mask"/>
+          <rect x="424" y="376" width="256" height="60" rx="8" class="c-security" data-animate="node" style="--step:4" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(430 382) scale(0.6875)">
             <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
             <path d="m5.8 8 1.5 1.5 3-3"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="522" y="404" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">校验与复现引擎</text>
-        <text data-detail="context" x="522" y="420" class="t-muted" font-size="10.5" text-anchor="middle">verify · lock · receipt · atomic pull</text>
+          <text data-node-label="" data-detail-anchor="" x="552" y="404" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">校验与复现引擎</text>
+        <text data-detail="context" x="552" y="420" class="t-muted" font-size="10.5" text-anchor="middle">verify · lock · WAL 回执 · atomic pull</text>
         </g>
 
-        <g id="node-transport" data-node-id="transport" data-node-label="弹性传输层" tabindex="0" role="button" aria-label="聚焦弹性传输层，连接池 · 共享 429 门控 · SHA 幂等恢复, 本地运行时（Python 3.9–3.13 · 仅依赖 requests）" aria-pressed="false" data-node-kind="messagebus" data-node-sublabel="连接池 · 共享 429 门控 · SHA 幂等恢复" data-node-context="本地运行时（Python 3.9–3.13 · 仅依赖 requests）">
-          <title>弹性传输层 · 连接池 · 共享 429 门控 · SHA 幂等恢复 · 本地运行时（Python 3.9–3.13 · 仅依赖 requests）</title>
-          <rect x="551" y="554" width="256" height="60" rx="8" class="c-mask"/>
-          <rect x="551" y="554" width="256" height="60" rx="8" class="c-messagebus" data-animate="node" style="--step:5" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="messagebus" class="semantic-sigil s-messagebus" transform="translate(557 560) scale(0.6875)">
+        <g id="node-transport" data-node-id="transport" data-node-label="弹性传输与流控层" tabindex="0" role="button" aria-label="聚焦弹性传输与流控层，AIMD 并发 · 目录索引 · 429 门控 · SHA 幂等, 本地运行时（Python 3.9–3.13 · 核心仅依赖 requests · 可选 pyarrow）" aria-pressed="false" data-node-kind="messagebus" data-node-sublabel="AIMD 并发 · 目录索引 · 429 门控 · SHA 幂等" data-node-context="本地运行时（Python 3.9–3.13 · 核心仅依赖 requests · 可选 pyarrow）">
+          <title>弹性传输与流控层 · AIMD 并发 · 目录索引 · 429 门控 · SHA 幂等 · 本地运行时（Python 3.9–3.13 · 核心仅依赖 requests · 可选 pyarrow）</title>
+          <rect x="581" y="554" width="256" height="60" rx="8" class="c-mask"/>
+          <rect x="581" y="554" width="256" height="60" rx="8" class="c-messagebus" data-animate="node" style="--step:5" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="messagebus" class="semantic-sigil s-messagebus" transform="translate(587 560) scale(0.6875)">
             <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/>
             <circle cx="5" cy="4.5" r="1" class="sigil-fill"/>
             <circle cx="10.5" cy="8" r="1" class="sigil-fill"/>
             <circle cx="7" cy="11.5" r="1" class="sigil-fill"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="679" y="582" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">弹性传输层</text>
-        <text data-detail="context" x="679" y="598" class="t-muted" font-size="10.5" text-anchor="middle">连接池 · 共享 429 门控 · SHA 幂等恢复</text>
+          <text data-node-label="" data-detail-anchor="" x="709" y="582" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">弹性传输与流控层</text>
+        <text data-detail="context" x="709" y="598" class="t-muted" font-size="9.8" text-anchor="middle">AIMD 并发 · 目录索引 · 429 门控 · SHA 幂等</text>
         </g>
 
-        <g id="node-local_files" data-node-id="local_files" data-node-label="本地配置与状态" tabindex="0" role="button" aria-label="聚焦本地配置与状态，.aistudio-guard.toml · SQLite WAL · Lock, 架构组件" aria-pressed="false" data-node-kind="database" data-node-sublabel=".aistudio-guard.toml · SQLite WAL · Lock" data-node-context="架构组件">
-          <title>本地配置与状态 · .aistudio-guard.toml · SQLite WAL · Lock · 架构组件</title>
-          <rect x="136" y="732" width="256" height="60" rx="8" class="c-mask"/>
-          <rect x="136" y="732" width="256" height="60" rx="8" class="c-database" data-animate="node" style="--step:8" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(142 738) scale(0.6875)">
+        <g id="node-local_files" data-node-id="local_files" data-node-label="本地配置与状态库" tabindex="0" role="button" aria-label="聚焦本地配置与状态库，.aistudio-guard.toml · SQLite WAL/缓存 · Lock, 架构组件" aria-pressed="false" data-node-kind="database" data-node-sublabel=".aistudio-guard.toml · SQLite WAL/缓存 · Lock" data-node-context="架构组件">
+          <title>本地配置与状态库 · .aistudio-guard.toml · SQLite WAL/缓存 · Lock · 架构组件</title>
+          <rect x="148.5" y="732" width="256" height="60" rx="8" class="c-mask"/>
+          <rect x="148.5" y="732" width="256" height="60" rx="8" class="c-database" data-animate="node" style="--step:8" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(154.5 738) scale(0.6875)">
             <ellipse cx="8" cy="4" rx="5" ry="2"/>
             <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="264" y="760" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">本地配置与状态</text>
-        <text data-detail="context" x="264" y="776" class="t-muted" font-size="10.3" text-anchor="middle">.aistudio-guard.toml · SQLite WAL · Lock</text>
+          <text data-node-label="" data-detail-anchor="" x="276.5" y="760" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">本地配置与状态库</text>
+        <text data-detail="context" x="276.5" y="776" class="t-muted" font-size="9.1" text-anchor="middle">.aistudio-guard.toml · SQLite WAL/缓存 · Lock</text>
         </g>
 
         <g id="node-aistudio" data-node-id="aistudio" data-node-label="飞桨 AI Studio" tabindex="0" role="button" aria-label="聚焦飞桨 AI Studio，数据集仓库 Contents API, 架构组件" aria-pressed="false" data-node-kind="cloud" data-node-sublabel="数据集仓库 Contents API" data-node-context="架构组件">
           <title>飞桨 AI Studio · 数据集仓库 Contents API · 架构组件</title>
-          <rect x="444.5" y="732" width="176" height="60" rx="8" class="c-mask"/>
-          <rect x="444.5" y="732" width="176" height="60" rx="8" class="c-cloud" data-animate="node" style="--step:6" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="cloud" class="semantic-sigil s-cloud" transform="translate(450.5 738) scale(0.6875)">
+          <rect x="433" y="732" width="232" height="60" rx="8" class="c-mask"/>
+          <rect x="433" y="732" width="232" height="60" rx="8" class="c-cloud" data-animate="node" style="--step:6" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="cloud" class="semantic-sigil s-cloud" transform="translate(439 738) scale(0.6875)">
             <path d="M4.3 12.5h7.3a2.4 2.4 0 0 0 .2-4.8 4 4 0 0 0-7.5-1.3A3.1 3.1 0 0 0 4.3 12.5Z"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="532.5" y="760" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">飞桨 AI Studio</text>
-        <text data-detail="context" x="532.5" y="776" class="t-muted" font-size="10.5" text-anchor="middle">数据集仓库 Contents API</text>
+          <text data-node-label="" data-detail-anchor="" x="549" y="760" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">飞桨 AI Studio</text>
+        <text data-detail="context" x="549" y="776" class="t-muted" font-size="10.5" text-anchor="middle">数据集仓库 Contents API</text>
         </g>
 
         <!-- Connection labels -->
-        <g data-detail="context" data-edge-from="caller" data-edge-to="entry" data-edge-label="命令 / SDK 调用" data-edge-key="0" data-edge-id="c1">
-          <rect x="479" y="150" width="82" height="14" rx="3" class="c-mask"/>
-          <text x="520" y="160" class="t-edge-emphasis" font-size="9" font-weight="500" text-anchor="middle">命令 / SDK 调用</text>
+        <g data-detail="context" data-edge-from="caller" data-edge-to="entry" data-edge-label="命令 / SDK / Action" data-edge-key="0" data-edge-id="c1">
+          <rect x="489.79999999999995" y="150" width="101.2" height="14" rx="3" class="c-mask"/>
+          <text x="540.4" y="160" class="t-edge-emphasis" font-size="8.6" font-weight="500" text-anchor="middle">命令 / SDK / Action</text>
         </g>
         <g data-detail="context" data-edge-from="entry" data-edge-to="prep" data-edge-label="离线流水线" data-edge-key="1" data-edge-id="c2">
-          <rect x="335.75" y="247" width="58" height="14" rx="3" class="c-mask"/>
-          <text x="364.75" y="257" class="t-edge-default" font-size="9.8" font-weight="500" text-anchor="middle">离线流水线</text>
+          <rect x="361.5" y="247" width="58" height="14" rx="3" class="c-mask"/>
+          <text x="390.5" y="257" class="t-edge-default" font-size="9.8" font-weight="500" text-anchor="middle">离线流水线</text>
         </g>
         <g data-detail="context" data-edge-from="entry" data-edge-to="safety" data-edge-label="预检与快照" data-edge-key="2" data-edge-id="c3">
-          <rect x="660" y="320" width="58" height="14" rx="3" class="c-mask"/>
-          <text x="689" y="330" class="t-edge-security" font-size="9.8" font-weight="500" text-anchor="middle">预检与快照</text>
+          <rect x="693" y="320" width="58" height="14" rx="3" class="c-mask"/>
+          <text x="722" y="330" class="t-edge-security" font-size="9.8" font-weight="500" text-anchor="middle">预检与快照</text>
         </g>
         <g data-detail="context" data-edge-from="entry" data-edge-to="integrity" data-edge-label="校验 / 锁 / 拉取" data-edge-key="3" data-edge-id="c3b">
-          <rect x="541.2" y="320" width="86.8" height="14" rx="3" class="c-mask"/>
-          <text x="584.6" y="330" class="t-edge-security" font-size="9" font-weight="500" text-anchor="middle">校验 / 锁 / 拉取</text>
+          <rect x="571.2" y="320" width="86.8" height="14" rx="3" class="c-mask"/>
+          <text x="614.6" y="330" class="t-edge-security" font-size="9" font-weight="500" text-anchor="middle">校验 / 锁 / 拉取</text>
         </g>
         <g data-detail="context" data-edge-from="safety" data-edge-to="transport" data-edge-label="授权写入" data-edge-key="4" data-edge-id="c4">
-          <rect x="736.5999999999999" y="488" width="48.4" height="14" rx="3" class="c-mask"/>
-          <text x="760.8" y="498" class="t-edge-emphasis" font-size="10" font-weight="500" text-anchor="middle">授权写入</text>
+          <rect x="766.5999999999999" y="488" width="48.4" height="14" rx="3" class="c-mask"/>
+          <text x="790.8" y="498" class="t-edge-emphasis" font-size="10" font-weight="500" text-anchor="middle">授权写入</text>
         </g>
         <g data-detail="context" data-edge-from="transport" data-edge-to="aistudio" data-edge-label="HTTPS + Retry-After" data-edge-key="5" data-edge-id="c5">
-          <rect x="497.29999999999995" y="666" width="101.2" height="14" rx="3" class="c-mask"/>
-          <text x="547.9" y="676" class="t-edge-emphasis" font-size="10" font-weight="500" textLength="97.2" lengthAdjust="spacingAndGlyphs" text-anchor="middle">HTTPS + Retry-After</text>
+          <rect x="541.8" y="666" width="101.2" height="14" rx="3" class="c-mask"/>
+          <text x="592.4" y="676" class="t-edge-emphasis" font-size="10" font-weight="500" textLength="97.2" lengthAdjust="spacingAndGlyphs" text-anchor="middle">HTTPS + Retry-After</text>
         </g>
         <g data-detail="context" data-edge-from="integrity" data-edge-to="transport" data-edge-label="回读 / 拉取校验" data-edge-key="6" data-edge-id="c6">
-          <rect x="479" y="488" width="82" height="14" rx="3" class="c-mask"/>
-          <text x="520" y="498" class="t-edge-security" font-size="9.2" font-weight="500" text-anchor="middle">回读 / 拉取校验</text>
+          <rect x="509" y="488" width="82" height="14" rx="3" class="c-mask"/>
+          <text x="550" y="498" class="t-edge-security" font-size="9.2" font-weight="500" text-anchor="middle">回读 / 拉取校验</text>
         </g>
-        <g data-detail="context" data-edge-from="integrity" data-edge-to="local_files" data-edge-label="回执 / 锁 / WAL 状态" data-edge-key="7" data-edge-id="c7">
-          <rect x="298" y="585" width="106" height="14" rx="3" class="c-mask"/>
-          <text x="351" y="595" class="t-edge-dashed" font-size="8.8" font-weight="500" text-anchor="middle">回执 / 锁 / WAL 状态</text>
+        <g data-detail="context" data-edge-from="integrity" data-edge-to="local_files" data-edge-label="回执 / 锁 / WAL 缓存" data-edge-key="7" data-edge-id="c7">
+          <rect x="270" y="569" width="106" height="14" rx="3" class="c-mask"/>
+          <text x="323" y="579" class="t-edge-dashed" font-size="8.8" font-weight="500" text-anchor="middle">回执 / 锁 / WAL 缓存</text>
         </g>
         <g data-detail="context" data-edge-from="prep" data-edge-to="local_files" data-edge-label="配置 / HTML / SARIF" data-edge-key="8" data-edge-id="c8">
-          <rect x="85.30000000000001" y="585" width="101.2" height="14" rx="3" class="c-mask"/>
-          <text x="135.9" y="595" class="t-edge-dashed" font-size="8.6" font-weight="500" text-anchor="middle">配置 / HTML / SARIF</text>
+          <rect x="98.80000000000001" y="585" width="101.2" height="14" rx="3" class="c-mask"/>
+          <text x="149.4" y="595" class="t-edge-dashed" font-size="8.6" font-weight="500" text-anchor="middle">配置 / HTML / SARIF</text>
         </g>
 
         <!-- Boundary labels (foreground masks keep routes out of titles) -->
-        <g data-graph-role="structural-frame-label" data-composition-frame-id="0" data-composition-frame-kind="region" data-composition-frame-label="本地运行时（Python 3.9–3.13 · 仅依赖 requests）">
-          <rect data-graph-role="structural-frame-label-mask" x="46.5" y="186" width="263.79999999999995" height="16" rx="3" class="c-mask"/>
-          <text data-boundary-label="" x="50.5" y="199" class="t-cloud" font-size="9" font-weight="600">本地运行时（Python 3.9–3.13 · 仅依赖 requests）</text>
+        <g data-graph-role="structural-frame-label" data-composition-frame-id="0" data-composition-frame-kind="region" data-composition-frame-label="本地运行时（Python 3.9–3.13 · 核心仅依赖 requests · 可选 pyarrow）">
+          <rect data-graph-role="structural-frame-label-mask" x="52" y="186" width="366.4" height="16" rx="3" class="c-mask"/>
+          <text data-boundary-label="" x="56" y="199" class="t-cloud" font-size="9" font-weight="600">本地运行时（Python 3.9–3.13 · 核心仅依赖 requests · 可选 pyarrow）</text>
         </g>
 
         <g data-graph-role="structural-frame-label" data-composition-frame-id="1" data-composition-frame-kind="security-group" data-composition-frame-label="核心安全与完整性边界">
-          <rect data-graph-role="structural-frame-label-mask" x="368" y="356" width="118" height="16" rx="3" class="c-mask"/>
-          <text data-boundary-label="" x="372" y="369" class="t-security" font-size="9" font-weight="600">核心安全与完整性边界</text>
+          <rect data-graph-role="structural-frame-label-mask" x="398" y="356" width="118" height="16" rx="3" class="c-mask"/>
+          <text data-boundary-label="" x="402" y="369" class="t-security" font-size="9" font-weight="600">核心安全与完整性边界</text>
         </g>
 
         <!-- Legend -->
         <g data-legend="" data-legend-bridge="">
           <text x="40" y="824" class="t-primary" font-size="12" font-weight="650">图例</text>
-          <g data-legend-semantic-kind="frontend" data-legend-kind="frontend" data-legend-label="CLI / SDK 入口" data-legend-x="40" data-legend-baseline="844" data-legend-width="130">
+          <g data-legend-semantic-kind="frontend" data-legend-kind="frontend" data-legend-label="CLI / SDK / Action 入口" data-legend-x="40" data-legend-baseline="844" data-legend-width="186">
             <rect x="40" y="835" width="16" height="10" rx="2.5" class="c-frontend" stroke-width="1"/>
-            <text x="62" y="844" class="t-muted" font-size="10" font-weight="500">CLI / SDK 入口</text>
+            <text x="62" y="844" class="t-muted" font-size="10" font-weight="500">CLI / SDK / Action 入口</text>
           </g>
-          <g data-legend-semantic-kind="backend" data-legend-kind="backend" data-legend-label="离线数据准备" data-legend-x="192" data-legend-baseline="844" data-legend-width="118">
-            <rect x="192" y="835" width="16" height="10" rx="2.5" class="c-backend" stroke-width="1"/>
-            <text x="214" y="844" class="t-muted" font-size="10" font-weight="500">离线数据准备</text>
+          <g data-legend-semantic-kind="backend" data-legend-kind="backend" data-legend-label="离线质检与数据准备" data-legend-x="248" data-legend-baseline="844" data-legend-width="155">
+            <rect x="248" y="835" width="16" height="10" rx="2.5" class="c-backend" stroke-width="1"/>
+            <text x="270" y="844" class="t-muted" font-size="10" font-weight="500">离线质检与数据准备</text>
           </g>
-          <g data-legend-semantic-kind="database" data-legend-kind="database" data-legend-label="本地配置与状态" data-legend-x="332" data-legend-baseline="844" data-legend-width="130">
-            <rect x="332" y="835" width="16" height="10" rx="2.5" class="c-database" stroke-width="1"/>
-            <text x="354" y="844" class="t-muted" font-size="10" font-weight="500">本地配置与状态</text>
+          <g data-legend-semantic-kind="database" data-legend-kind="database" data-legend-label="本地配置与状态库" data-legend-x="425" data-legend-baseline="844" data-legend-width="143">
+            <rect x="425" y="835" width="16" height="10" rx="2.5" class="c-database" stroke-width="1"/>
+            <text x="447" y="844" class="t-muted" font-size="10" font-weight="500">本地配置与状态库</text>
           </g>
-          <g data-legend-semantic-kind="cloud" data-legend-kind="cloud" data-legend-label="AI Studio 远端" data-legend-x="484" data-legend-baseline="844" data-legend-width="130">
-            <rect x="484" y="835" width="16" height="10" rx="2.5" class="c-cloud" stroke-width="1"/>
-            <text x="506" y="844" class="t-muted" font-size="10" font-weight="500">AI Studio 远端</text>
+          <g data-legend-semantic-kind="cloud" data-legend-kind="cloud" data-legend-label="AI Studio 远端" data-legend-x="590" data-legend-baseline="844" data-legend-width="130">
+            <rect x="590" y="835" width="16" height="10" rx="2.5" class="c-cloud" stroke-width="1"/>
+            <text x="612" y="844" class="t-muted" font-size="10" font-weight="500">AI Studio 远端</text>
           </g>
-          <g data-legend-semantic-kind="security" data-legend-kind="security" data-legend-label="安全与完整性核心" data-legend-x="636" data-legend-baseline="844" data-legend-width="143">
-            <rect x="636" y="835" width="16" height="10" rx="2.5" class="c-security" stroke-width="1"/>
-            <text x="658" y="844" class="t-muted" font-size="10" font-weight="500">安全与完整性核心</text>
+          <g data-legend-semantic-kind="security" data-legend-kind="security" data-legend-label="安全与完整性核心" data-legend-x="742" data-legend-baseline="844" data-legend-width="143">
+            <rect x="742" y="835" width="16" height="10" rx="2.5" class="c-security" stroke-width="1"/>
+            <text x="764" y="844" class="t-muted" font-size="10" font-weight="500">安全与完整性核心</text>
           </g>
-          <g data-legend-semantic-kind="messagebus" data-legend-kind="messagebus" data-legend-label="弹性传输层" data-legend-x="801" data-legend-baseline="844" data-legend-width="105">
-            <rect x="801" y="835" width="16" height="10" rx="2.5" class="c-messagebus" stroke-width="1"/>
-            <text x="823" y="844" class="t-muted" font-size="10" font-weight="500">弹性传输层</text>
+          <g data-legend-semantic-kind="messagebus" data-legend-kind="messagebus" data-legend-label="弹性传输与流控" data-legend-x="40" data-legend-baseline="866" data-legend-width="130">
+            <rect x="40" y="857" width="16" height="10" rx="2.5" class="c-messagebus" stroke-width="1"/>
+            <text x="62" y="866" class="t-muted" font-size="10" font-weight="500">弹性传输与流控</text>
           </g>
-          <g data-legend-semantic-kind="external" data-legend-kind="external" data-legend-label="调用方" data-legend-x="40" data-legend-baseline="866" data-legend-width="81">
-            <rect x="40" y="857" width="16" height="10" rx="2.5" class="c-external" stroke-width="1"/>
-            <text x="62" y="866" class="t-muted" font-size="10" font-weight="500">调用方</text>
+          <g data-legend-semantic-kind="external" data-legend-kind="external" data-legend-label="调用方" data-legend-x="192" data-legend-baseline="866" data-legend-width="81">
+            <rect x="192" y="857" width="16" height="10" rx="2.5" class="c-external" stroke-width="1"/>
+            <text x="214" y="866" class="t-muted" font-size="10" font-weight="500">调用方</text>
           </g>
         </g>
       <metadata id="archify-software-notices">NOTICE

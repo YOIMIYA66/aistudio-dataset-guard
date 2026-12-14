@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg viewBox="0 0 939 660" data-reader-fit="width-first" data-layout-contract="readable-v2" role="img" lang="zh-CN" aria-labelledby="archify-diagram-title archify-diagram-description" data-preset="classic" data-quality-profile="showcase" data-node-ui="" xmlns="http://www.w3.org/2000/svg" width="939" height="660" data-theme="light" data-archify-bake="static">
+<svg viewBox="0 0 1017 660" data-reader-fit="width-first" data-layout-contract="readable-v2" role="img" lang="zh-CN" aria-labelledby="archify-diagram-title archify-diagram-description" data-preset="classic" data-quality-profile="showcase" data-node-ui="" xmlns="http://www.w3.org/2000/svg" width="1017" height="660" data-theme="light" data-archify-bake="static">
         <title id="archify-diagram-title">AI Studio Dataset Guard 受保护发布工作流</title>
         <desc id="archify-diagram-description">由 Archify 生成的工作流图。</desc>
         <style><![CDATA[
@@ -323,7 +323,7 @@ svg[data-preset="blueprint"][data-relationship-preview-active] [data-relationshi
 .c-region { fill: rgba(251, 191, 36, 0.05); stroke: #d97706; stroke-dasharray: 8,4; }
 .c-lane { fill: rgba(248, 250, 252, 0.65); stroke: #cbd5e1; stroke-dasharray: 6,6; }
 svg[data-theme="light"] { --bg: #f4f5f7; --grid: #e9edf2; --canvas-dot: #e2e7ec; --text: #111827; --text-muted: #5b6474; --text-dim: #9aa3b2; --text-faint: #6b7280; --panel: #ffffff; --panel-border: #e5e7eb; --lane-fill: rgba(248, 250, 252, 0.65); --lane-stroke: #cbd5e1; --arrow: #64748b; --arrow-emphasis: #059669; --arrow-security: #b43b57; --arrow-dashed: #6d4fc2; --edge-label: #5b6474; --mask: #ffffff; --frontend-fill: rgba(34, 211, 238, 0.15); --frontend-stroke: #0891b2; --backend-fill: rgba(52, 211, 153, 0.18); --backend-stroke: #059669; --database-fill: rgba(167, 139, 250, 0.2); --database-stroke: #7c3aed; --cloud-fill: rgba(251, 191, 36, 0.18); --cloud-stroke: #d97706; --security-fill: rgba(251, 113, 133, 0.15); --security-stroke: #e11d48; --messagebus-fill: rgba(251, 146, 60, 0.15); --messagebus-stroke: #ea580c; --external-fill: rgba(148, 163, 184, 0.18); --external-stroke: #64748b; --toolbar-bg: rgba(255, 255, 255, 0.92); --toolbar-border: #cbd5e1; --toolbar-text: #334155; --toolbar-hover: #ffffff; --toolbar-menu-bg: #ffffff; --reader-accent: #077f9c; }
-]]></style><rect class="archify-bake-background" x="0" y="0" width="939" height="660" fill="#f4f5f7"/><!-- Definitions -->
+]]></style><rect class="archify-bake-background" x="0" y="0" width="1017" height="660" fill="#f4f5f7"/><!-- Definitions -->
         <defs>
           <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
             <polygon points="0 0, 10 3.5, 0 7" class="m-default" />
@@ -365,243 +365,243 @@ svg[data-node-ui][data-preset="editorial"] :is([data-graph-role="structural-fram
         <rect width="100%" height="100%" fill="url(#grid)" />
 
         <!-- Swimlanes -->
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-0" x="40" y="52" width="871" height="106" rx="10" class="c-lane" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-0" x="40" y="52" width="949" height="106" rx="10" class="c-lane" stroke-width="1"/>
         <text x="54" y="74" class="t-muted" font-size="10" font-weight="600">01 / 本地准备与产物</text>
 
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-1" x="40" y="178" width="871" height="106" rx="10" class="c-lane" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-1" x="40" y="178" width="949" height="106" rx="10" class="c-lane" stroke-width="1"/>
         <text x="54" y="200" class="t-muted" font-size="10" font-weight="600">02 / 安全守卫链路</text>
 
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-2" x="40" y="304" width="871" height="106" rx="10" class="c-lane" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-2" x="40" y="304" width="949" height="106" rx="10" class="c-lane" stroke-width="1"/>
         <text x="54" y="326" class="t-muted" font-size="10" font-weight="600">03 / 远端仓库与断点状态</text>
 
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-3" x="40" y="430" width="871" height="106" rx="10" class="c-lane" stroke-width="1"/>
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="exception-lane" data-composition-frame-id="lane-3-exception" x="46" y="436" width="859" height="94" rx="8" class="c-security-group" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-3" x="40" y="430" width="949" height="106" rx="10" class="c-lane" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="exception-lane" data-composition-frame-id="lane-3-exception" x="46" y="436" width="937" height="94" rx="8" class="c-security-group" stroke-width="1"/>
         <text x="54" y="452" class="t-security" font-size="10" font-weight="600">EX / 拦截与回滚门禁</text>
 
         <!-- Phase headers -->
-        <path d="M 56 35 H 308.4" class="a-default phase-rule" stroke-width="1" stroke-linecap="round" fill="none"/>
-        <rect x="141" y="27" width="82.4" height="16" rx="8" class="c-mask phase-chip"/>
-        <text x="182.2" y="38.5" class="t-muted" font-size="8" font-weight="600" text-anchor="middle" letter-spacing=".04em">1. 准备与质检</text>
-        <path d="M 352.4 35 H 596.8" class="a-emphasis phase-rule" stroke-width="1" stroke-linecap="round" fill="none"/>
-        <rect x="423.79999999999995" y="27" width="101.6" height="16" rx="8" class="c-mask phase-chip"/>
-        <text x="474.59999999999997" y="38.5" class="t-backend" font-size="8" font-weight="600" text-anchor="middle" letter-spacing=".04em">2. 预检与快照写入</text>
-        <path d="M 674.8 35 H 870.8" class="a-dashed phase-rule" stroke-width="1" stroke-linecap="round" fill="none"/>
-        <rect x="726.8" y="27" width="92" height="16" rx="8" class="c-mask phase-chip"/>
-        <text x="772.8" y="38.5" class="t-messagebus" font-size="8" font-weight="600" text-anchor="middle" letter-spacing=".04em">3. 强校验与复现</text>
+        <path d="M 78 35 H 358.4" class="a-default phase-rule" stroke-width="1" stroke-linecap="round" fill="none"/>
+        <rect x="153" y="27" width="130.39999999999998" height="16" rx="8" class="c-mask phase-chip"/>
+        <text x="218.2" y="38.5" class="t-muted" font-size="8" font-weight="600" text-anchor="middle" letter-spacing=".04em">1. 质检、防泄露与防投毒</text>
+        <path d="M 402.3999999999999 35 H 660.8" class="a-emphasis phase-rule" stroke-width="1" stroke-linecap="round" fill="none"/>
+        <rect x="471.19999999999993" y="27" width="120.8" height="16" rx="8" class="c-mask phase-chip"/>
+        <text x="531.5999999999999" y="38.5" class="t-backend" font-size="8" font-weight="600" text-anchor="middle" letter-spacing=".04em">2. 预检与快照流控写入</text>
+        <path d="M 752.8 35 H 948.8" class="a-dashed phase-rule" stroke-width="1" stroke-linecap="round" fill="none"/>
+        <rect x="795.1999999999999" y="27" width="111.2" height="16" rx="8" class="c-mask phase-chip"/>
+        <text x="850.8" y="38.5" class="t-messagebus" font-size="8" font-weight="600" text-anchor="middle" letter-spacing=".04em">3. 强校验与复现固化</text>
 
         <!-- Workflow groups -->
 
 
         <!-- Edge paths -->
-        <path data-edge-from="dataset_dir" data-edge-to="prep_audit" data-edge-label="本地扫描" data-edge-key="0" data-edge-id="e1" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="140,120;196.39999999999998,120" d="M 140 120 L 196.39999999999998 120" class="a-default" data-animate="edge" style="--step:0" stroke-width="1.4" marker-end="url(#arrowhead)"/>
-        <path data-edge-from="verify_evict" data-edge-to="resume_state" data-edge-label="驱逐失败项" data-edge-key="1" data-edge-id="e10" data-composition-routing="workflow-v2-auto" data-edge-role="branch" data-composition-points="786.8,498;558.8,498;558.8,398" d="M 786.8 498 L 566.8 498 Q 558.8 498 558.8 490 L 558.8 398" class="a-dashed" data-animate="edge" style="--step:8" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
-        <path data-edge-from="post_verify" data-edge-to="receipt_lock" data-edge-label="快照绑定哈希" data-edge-key="2" data-edge-id="e11" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="786.8,246;832.8,246;832.8,154" d="M 786.8 246 L 824.8 246 Q 832.8 246 832.8 238 L 832.8 154" class="a-emphasis" data-animate="edge" style="--step:5" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="prep_audit" data-edge-to="preflight" data-edge-label="进入写入门禁" data-edge-key="3" data-edge-id="e2" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="270.4,154;270.4,246;326.4,246" d="M 270.4 154 L 270.4 238 Q 270.4 246 278.4 246 L 326.4 246" class="a-emphasis" data-animate="edge" style="--step:1" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="preflight" data-edge-to="gate_block" data-edge-label="LFS / 冲突拦截" data-edge-key="4" data-edge-id="e3" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="390.4,280;390.4,464" d="M 390.4 280 L 390.4 464" class="a-security" data-animate="edge" style="--step:11" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
-        <path data-edge-from="preflight" data-edge-to="snapshot_tx" data-edge-label="预检通过" data-edge-key="5" data-edge-id="e4" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="454.4,246;510.79999999999995,246" d="M 454.4 246 L 510.79999999999995 246" class="a-emphasis" data-animate="edge" style="--step:2" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="snapshot_tx" data-edge-to="gate_block" data-edge-label="源文件漂移" data-edge-key="6" data-edge-id="e5" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="534.8,272;534.8,288;474.59999999999997,288;474.59999999999997,498;438.4,498" d="M 534.8 272 L 534.8 280 Q 534.8 288 526.8 288 L 482.59999999999997 288 Q 474.59999999999997 288 474.59999999999997 296 L 474.59999999999997 490 Q 474.59999999999997 498 466.59999999999997 498 L 438.4 498" class="a-security" data-animate="edge" style="--step:12" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
-        <path data-edge-from="resume_state" data-edge-to="snapshot_tx" data-edge-label="核验远端跳过" data-edge-key="7" data-edge-id="e6" data-composition-routing="workflow-v2-auto" data-edge-role="branch" data-composition-points="558.8,346;558.8,272" d="M 558.8 346 L 558.8 272" class="a-dashed" data-animate="edge" style="--step:12" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
-        <path data-edge-from="snapshot_tx" data-edge-to="remote_repo" data-edge-label="并发写入" data-edge-key="8" data-edge-id="e7" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="582.8,272;582.8,288;617.8,288;617.8,372;652.8,372" d="M 582.8 272 L 582.8 280 Q 582.8 288 590.8 288 L 609.8 288 Q 617.8 288 617.8 296 L 617.8 364 Q 617.8 372 625.8 372 L 652.8 372" class="a-emphasis" data-animate="edge" style="--step:3" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="remote_repo" data-edge-to="post_verify" data-edge-label="回读核验" data-edge-key="9" data-edge-id="e8" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="712.8,346;712.8,272" d="M 712.8 346 L 712.8 272" class="a-default" data-animate="edge" style="--step:4" stroke-width="1.4" marker-end="url(#arrowhead)"/>
-        <path data-edge-from="post_verify" data-edge-to="verify_evict" data-edge-label="SHA / LFS 不符" data-edge-key="10" data-edge-id="e9" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="736.8,272;736.8,288;923,288;923,498;878.8,498" d="M 736.8 272 L 736.8 280 Q 736.8 288 744.8 288 L 915 288 Q 923 288 923 296 L 923 490 Q 923 498 915 498 L 878.8 498" class="a-security" data-animate="edge" style="--step:12" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
+        <path data-edge-from="dataset_dir" data-edge-to="prep_audit" data-edge-label="流式扫描" data-edge-key="0" data-edge-id="e1" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="184,120;240.39999999999998,120" d="M 184 120 L 240.39999999999998 120" class="a-default" data-animate="edge" style="--step:0" stroke-width="1.4" marker-end="url(#arrowhead)"/>
+        <path data-edge-from="verify_evict" data-edge-to="resume_state" data-edge-label="驱逐失败项" data-edge-key="1" data-edge-id="e10" data-composition-routing="workflow-v2-auto" data-edge-role="branch" data-composition-points="864.8,498;622.8,498;622.8,398" d="M 864.8 498 L 630.8 498 Q 622.8 498 622.8 490 L 622.8 398" class="a-dashed" data-animate="edge" style="--step:8" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
+        <path data-edge-from="post_verify" data-edge-to="receipt_lock" data-edge-label="快照绑定哈希" data-edge-key="2" data-edge-id="e11" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="864.8,246;910.8,246;910.8,154" d="M 864.8 246 L 902.8 246 Q 910.8 246 910.8 238 L 910.8 154" class="a-emphasis" data-animate="edge" style="--step:5" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="prep_audit" data-edge-to="preflight" data-edge-label="进入写入门禁" data-edge-key="3" data-edge-id="e2" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="320.4,154;320.4,246;376.4,246" d="M 320.4 154 L 320.4 238 Q 320.4 246 328.4 246 L 376.4 246" class="a-emphasis" data-animate="edge" style="--step:1" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="preflight" data-edge-to="gate_block" data-edge-label="LFS / 冲突拦截" data-edge-key="4" data-edge-id="e3" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="440.4,280;440.4,464" d="M 440.4 280 L 440.4 464" class="a-security" data-animate="edge" style="--step:11" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
+        <path data-edge-from="preflight" data-edge-to="snapshot_tx" data-edge-label="预检通过" data-edge-key="5" data-edge-id="e4" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="504.4,246;560.8,246" d="M 504.4 246 L 560.8 246" class="a-emphasis" data-animate="edge" style="--step:2" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="snapshot_tx" data-edge-to="gate_block" data-edge-label="源文件漂移" data-edge-key="6" data-edge-id="e5" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="598.8,272;598.8,288;543.5999999999999,288;543.5999999999999,498;488.4,498" d="M 598.8 272 L 598.8 280 Q 598.8 288 590.8 288 L 551.5999999999999 288 Q 543.5999999999999 288 543.5999999999999 296 L 543.5999999999999 490 Q 543.5999999999999 498 535.5999999999999 498 L 488.4 498" class="a-security" data-animate="edge" style="--step:12" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
+        <path data-edge-from="resume_state" data-edge-to="snapshot_tx" data-edge-label="核验远端跳过" data-edge-key="7" data-edge-id="e6" data-composition-routing="workflow-v2-auto" data-edge-role="branch" data-composition-points="622.8,346;622.8,272" d="M 622.8 346 L 622.8 272" class="a-dashed" data-animate="edge" style="--step:12" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
+        <path data-edge-from="snapshot_tx" data-edge-to="remote_repo" data-edge-label="AIMD 并发写入" data-edge-key="8" data-edge-id="e7" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="658.8,272;658.8,288;694.8,288;694.8,372;730.8,372" d="M 658.8 272 L 658.8 280 Q 658.8 288 666.8 288 L 686.8 288 Q 694.8 288 694.8 296 L 694.8 364 Q 694.8 372 702.8 372 L 730.8 372" class="a-emphasis" data-animate="edge" style="--step:3" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="remote_repo" data-edge-to="post_verify" data-edge-label="回读核验" data-edge-key="9" data-edge-id="e8" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="790.8,346;790.8,272" d="M 790.8 346 L 790.8 272" class="a-default" data-animate="edge" style="--step:4" stroke-width="1.4" marker-end="url(#arrowhead)"/>
+        <path data-edge-from="post_verify" data-edge-to="verify_evict" data-edge-label="SHA / LFS 不符" data-edge-key="10" data-edge-id="e9" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="814.8,272;814.8,288;1001,288;1001,498;956.8,498" d="M 814.8 272 L 814.8 280 Q 814.8 288 822.8 288 L 993 288 Q 1001 288 1001 296 L 1001 490 Q 1001 498 993 498 L 956.8 498" class="a-security" data-animate="edge" style="--step:12" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
 
         <!-- Nodes -->
-        <g id="node-dataset_dir" data-node-id="dataset_dir" data-node-label="本地数据目录" tabindex="0" role="button" aria-label="聚焦本地数据目录，JSONL / CSV / TSV, 本地准备与产物 › 1. 准备与质检" aria-pressed="false" data-node-kind="external" data-node-sublabel="JSONL / CSV / TSV" data-node-context="本地准备与产物 › 1. 准备与质检">
-          <title>本地数据目录 · JSONL / CSV / TSV · 本地准备与产物 › 1. 准备与质检</title>
-          <rect x="48" y="94" width="92" height="52" rx="8" class="c-mask"/>
-          <rect x="48" y="94" width="92" height="52" rx="8" class="c-external" data-animate="node" style="--step:0" stroke-width="1.5"/>
+        <g id="node-dataset_dir" data-node-id="dataset_dir" data-node-label="本地数据集目录" tabindex="0" role="button" aria-label="聚焦本地数据集目录，JSONL(.gz) / Parquet / Tar, 本地准备与产物 › 1. 质检、防泄露与防投毒" aria-pressed="false" data-node-kind="external" data-node-sublabel="JSONL(.gz) / Parquet / Tar" data-node-context="本地准备与产物 › 1. 质检、防泄露与防投毒">
+          <title>本地数据集目录 · JSONL(.gz) / Parquet / Tar · 本地准备与产物 › 1. 质检、防泄露与防投毒</title>
+          <rect x="48" y="94" width="136" height="52" rx="8" class="c-mask"/>
+          <rect x="48" y="94" width="136" height="52" rx="8" class="c-external" data-animate="node" style="--step:0" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="external" class="semantic-sigil s-external" transform="translate(54 100) scale(0.6875)">
             <rect x="2.5" y="5" width="8.5" height="8" rx="1.5"/>
             <path d="M8 2.5h5.5V8M13.5 2.5 7.5 8.5"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="94" y="126" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">本地数据目录</text>
-          <text data-detail="context" x="94" y="138.3" class="t-muted" font-size="8" text-anchor="middle">JSONL / CSV / TSV</text>
+          <text data-node-label="" data-detail-anchor="" x="116" y="126" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">本地数据集目录</text>
+          <text data-detail="context" x="116" y="138.3" class="t-muted" font-size="8" text-anchor="middle">JSONL(.gz) / Parquet / Tar</text>
         </g>
 
-        <g id="node-prep_audit" data-node-id="prep_audit" data-node-label="离线质检与清洗" tabindex="0" role="button" aria-label="聚焦离线质检与清洗，pipeline · audit · scan · fix, 本地准备与产物 › 1. 准备与质检" aria-pressed="false" data-node-kind="backend" data-node-sublabel="pipeline · audit · scan · fix" data-node-tag="0-100 评分 / SARIF" data-node-context="本地准备与产物 › 1. 准备与质检">
-          <title>离线质检与清洗 · pipeline · audit · scan · fix · 本地准备与产物 › 1. 准备与质检 · 0-100 评分 / SARIF</title>
-          <rect x="196.39999999999998" y="86" width="148" height="68" rx="8" class="c-mask"/>
-          <rect x="196.39999999999998" y="86" width="148" height="68" rx="8" class="c-backend" data-animate="node" style="--step:1" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(202.39999999999998 92) scale(0.6875)">
+        <g id="node-prep_audit" data-node-id="prep_audit" data-node-label="离线质检与防投毒" tabindex="0" role="button" aria-label="聚焦离线质检与防投毒，audit · 泄露/基准 · 投毒 · 探针, 本地准备与产物 › 1. 质检、防泄露与防投毒" aria-pressed="false" data-node-kind="backend" data-node-sublabel="audit · 泄露/基准 · 投毒 · 探针" data-node-tag="0-100 评分 / SARIF" data-node-context="本地准备与产物 › 1. 质检、防泄露与防投毒">
+          <title>离线质检与防投毒 · audit · 泄露/基准 · 投毒 · 探针 · 本地准备与产物 › 1. 质检、防泄露与防投毒 · 0-100 评分 / SARIF</title>
+          <rect x="240.39999999999998" y="86" width="160" height="68" rx="8" class="c-mask"/>
+          <rect x="240.39999999999998" y="86" width="160" height="68" rx="8" class="c-backend" data-animate="node" style="--step:1" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(246.39999999999998 92) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="270.4" y="120.2" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">离线质检与清洗</text>
-          <text data-detail="context" x="270.4" y="135.1" class="t-muted" font-size="8" text-anchor="middle">pipeline · audit · scan · fix</text>
-        <text data-detail="fine" x="270.4" y="147.9" class="t-backend" font-size="7" text-anchor="middle">0-100 评分 / SARIF</text>
+          <text data-node-label="" data-detail-anchor="" x="320.4" y="120.2" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">离线质检与防投毒</text>
+          <text data-detail="context" x="320.4" y="135.1" class="t-muted" font-size="8" text-anchor="middle">audit · 泄露/基准 · 投毒 · 探针</text>
+        <text data-detail="fine" x="320.4" y="147.9" class="t-backend" font-size="7" text-anchor="middle">0-100 评分 / SARIF</text>
         </g>
 
-        <g id="node-receipt_lock" data-node-id="receipt_lock" data-node-label="加密回执与锁文件" tabindex="0" role="button" aria-label="聚焦加密回执与锁文件，receipt + dataset.lock.json, 本地准备与产物 › 3. 强校验与复现" aria-pressed="false" data-node-kind="database" data-node-sublabel="receipt + dataset.lock.json" data-node-tag="SHA-256 + Git SHA" data-node-context="本地准备与产物 › 3. 强校验与复现">
-          <title>加密回执与锁文件 · receipt + dataset.lock.json · 本地准备与产物 › 3. 强校验与复现 · SHA-256 + Git SHA</title>
-          <rect x="762.8" y="86" width="140" height="68" rx="8" class="c-mask"/>
-          <rect x="762.8" y="86" width="140" height="68" rx="8" class="c-database" data-animate="node" style="--step:6" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(768.8 92) scale(0.6875)">
+        <g id="node-receipt_lock" data-node-id="receipt_lock" data-node-label="加密回执与锁文件" tabindex="0" role="button" aria-label="聚焦加密回执与锁文件，receipt + dataset.lock.json, 本地准备与产物 › 3. 强校验与复现固化" aria-pressed="false" data-node-kind="database" data-node-sublabel="receipt + dataset.lock.json" data-node-tag="SHA-256 + Git SHA" data-node-context="本地准备与产物 › 3. 强校验与复现固化">
+          <title>加密回执与锁文件 · receipt + dataset.lock.json · 本地准备与产物 › 3. 强校验与复现固化 · SHA-256 + Git SHA</title>
+          <rect x="840.8" y="86" width="140" height="68" rx="8" class="c-mask"/>
+          <rect x="840.8" y="86" width="140" height="68" rx="8" class="c-database" data-animate="node" style="--step:6" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(846.8 92) scale(0.6875)">
             <ellipse cx="8" cy="4" rx="5" ry="2"/>
             <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="832.8" y="120.2" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">加密回执与锁文件</text>
-          <text data-detail="context" x="832.8" y="135.1" class="t-muted" font-size="8" text-anchor="middle">receipt + dataset.lock.json</text>
-        <text data-detail="fine" x="832.8" y="147.9" class="t-database" font-size="7" text-anchor="middle">SHA-256 + Git SHA</text>
+          <text data-node-label="" data-detail-anchor="" x="910.8" y="120.2" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">加密回执与锁文件</text>
+          <text data-detail="context" x="910.8" y="135.1" class="t-muted" font-size="8" text-anchor="middle">receipt + dataset.lock.json</text>
+        <text data-detail="fine" x="910.8" y="147.9" class="t-database" font-size="7" text-anchor="middle">SHA-256 + Git SHA</text>
         </g>
 
-        <g id="node-preflight" data-node-id="preflight" data-node-label="上传前预检门禁" tabindex="0" role="button" aria-label="聚焦上传前预检门禁，冲突 · 本地/远端 LFS 规则, 安全守卫链路 › 2. 预检与快照写入" aria-pressed="false" data-node-kind="security" data-node-sublabel="冲突 · 本地/远端 LFS 规则" data-node-tag="fail-fast" data-node-context="安全守卫链路 › 2. 预检与快照写入">
-          <title>上传前预检门禁 · 冲突 · 本地/远端 LFS 规则 · 安全守卫链路 › 2. 预检与快照写入 · fail-fast</title>
-          <rect x="326.4" y="212" width="128" height="68" rx="8" class="c-mask"/>
-          <rect x="326.4" y="212" width="128" height="68" rx="8" class="c-security" data-animate="node" style="--step:2" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(332.4 218) scale(0.6875)">
+        <g id="node-preflight" data-node-id="preflight" data-node-label="上传前预检门禁" tabindex="0" role="button" aria-label="聚焦上传前预检门禁，冲突 · 本地/远端 LFS 规则, 安全守卫链路 › 2. 预检与快照流控写入" aria-pressed="false" data-node-kind="security" data-node-sublabel="冲突 · 本地/远端 LFS 规则" data-node-tag="fail-fast" data-node-context="安全守卫链路 › 2. 预检与快照流控写入">
+          <title>上传前预检门禁 · 冲突 · 本地/远端 LFS 规则 · 安全守卫链路 › 2. 预检与快照流控写入 · fail-fast</title>
+          <rect x="376.4" y="212" width="128" height="68" rx="8" class="c-mask"/>
+          <rect x="376.4" y="212" width="128" height="68" rx="8" class="c-security" data-animate="node" style="--step:2" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(382.4 218) scale(0.6875)">
             <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
             <path d="m5.8 8 1.5 1.5 3-3"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="390.4" y="246.2" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">上传前预检门禁</text>
-          <text data-detail="context" x="390.4" y="261.1" class="t-muted" font-size="8" text-anchor="middle">冲突 · 本地/远端 LFS 规则</text>
-        <text data-detail="fine" x="390.4" y="273.9" class="t-security" font-size="7" text-anchor="middle">fail-fast</text>
+          <text data-node-label="" data-detail-anchor="" x="440.4" y="246.2" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">上传前预检门禁</text>
+          <text data-detail="context" x="440.4" y="261.1" class="t-muted" font-size="8" text-anchor="middle">冲突 · 本地/远端 LFS 规则</text>
+        <text data-detail="fine" x="440.4" y="273.9" class="t-security" font-size="7" text-anchor="middle">fail-fast</text>
         </g>
 
-        <g id="node-snapshot_tx" data-node-id="snapshot_tx" data-node-label="TOCTOU 快照传输" tabindex="0" role="button" aria-label="聚焦TOCTOU 快照传输，绑定 inode + 429 门控, 安全守卫链路 › 2. 预检与快照写入" aria-pressed="false" data-node-kind="messagebus" data-node-sublabel="绑定 inode + 429 门控" data-node-context="安全守卫链路 › 2. 预检与快照写入">
-          <title>TOCTOU 快照传输 · 绑定 inode + 429 门控 · 安全守卫链路 › 2. 预检与快照写入</title>
-          <rect x="510.79999999999995" y="220" width="96" height="52" rx="8" class="c-mask"/>
-          <rect x="510.79999999999995" y="220" width="96" height="52" rx="8" class="c-messagebus" data-animate="node" style="--step:3" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="messagebus" class="semantic-sigil s-messagebus" transform="translate(516.8 226) scale(0.6875)">
+        <g id="node-snapshot_tx" data-node-id="snapshot_tx" data-node-label="TOCTOU 快照流控传输" tabindex="0" role="button" aria-label="聚焦TOCTOU 快照流控传输，inode 绑定 + AIMD + 429 门控, 安全守卫链路 › 2. 预检与快照流控写入" aria-pressed="false" data-node-kind="messagebus" data-node-sublabel="inode 绑定 + AIMD + 429 门控" data-node-context="安全守卫链路 › 2. 预检与快照流控写入">
+          <title>TOCTOU 快照流控传输 · inode 绑定 + AIMD + 429 门控 · 安全守卫链路 › 2. 预检与快照流控写入</title>
+          <rect x="560.8" y="220" width="124" height="52" rx="8" class="c-mask"/>
+          <rect x="560.8" y="220" width="124" height="52" rx="8" class="c-messagebus" data-animate="node" style="--step:3" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="messagebus" class="semantic-sigil s-messagebus" transform="translate(566.8 226) scale(0.6875)">
             <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/>
             <circle cx="5" cy="4.5" r="1" class="sigil-fill"/>
             <circle cx="10.5" cy="8" r="1" class="sigil-fill"/>
             <circle cx="7" cy="11.5" r="1" class="sigil-fill"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="558.8" y="252.7" class="t-primary" font-size="9.7" font-weight="600" text-anchor="middle">TOCTOU 快照传输</text>
-          <text data-detail="context" x="558.8" y="265.9" class="t-muted" font-size="6.9" text-anchor="middle">绑定 inode + 429 门控</text>
+          <text data-node-label="" data-detail-anchor="" x="622.8" y="253.2" class="t-primary" font-size="10.1" font-weight="600" text-anchor="middle">TOCTOU 快照流控传输</text>
+          <text data-detail="context" x="622.8" y="266.6" class="t-muted" font-size="6.9" text-anchor="middle">inode 绑定 + AIMD + 429 门控</text>
         </g>
 
-        <g id="node-post_verify" data-node-id="post_verify" data-node-label="上传后严格校验" tabindex="0" role="button" aria-label="聚焦上传后严格校验，size · is_lfs=False · Git SHA, 安全守卫链路 › 3. 强校验与复现" aria-pressed="false" data-node-kind="security" data-node-sublabel="size · is_lfs=False · Git SHA" data-node-context="安全守卫链路 › 3. 强校验与复现">
-          <title>上传后严格校验 · size · is_lfs=False · Git SHA · 安全守卫链路 › 3. 强校验与复现</title>
-          <rect x="638.8" y="220" width="148" height="52" rx="8" class="c-mask"/>
-          <rect x="638.8" y="220" width="148" height="52" rx="8" class="c-security" data-animate="node" style="--step:5" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(644.8 226) scale(0.6875)">
+        <g id="node-post_verify" data-node-id="post_verify" data-node-label="上传后严格校验" tabindex="0" role="button" aria-label="聚焦上传后严格校验，size · is_lfs=False · Git SHA, 安全守卫链路 › 3. 强校验与复现固化" aria-pressed="false" data-node-kind="security" data-node-sublabel="size · is_lfs=False · Git SHA" data-node-context="安全守卫链路 › 3. 强校验与复现固化">
+          <title>上传后严格校验 · size · is_lfs=False · Git SHA · 安全守卫链路 › 3. 强校验与复现固化</title>
+          <rect x="716.8" y="220" width="148" height="52" rx="8" class="c-mask"/>
+          <rect x="716.8" y="220" width="148" height="52" rx="8" class="c-security" data-animate="node" style="--step:5" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(722.8 226) scale(0.6875)">
             <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
             <path d="m5.8 8 1.5 1.5 3-3"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="712.8" y="252" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">上传后严格校验</text>
-          <text data-detail="context" x="712.8" y="264.3" class="t-muted" font-size="8" text-anchor="middle">size · is_lfs=False · Git SHA</text>
+          <text data-node-label="" data-detail-anchor="" x="790.8" y="252" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">上传后严格校验</text>
+          <text data-detail="context" x="790.8" y="264.3" class="t-muted" font-size="8" text-anchor="middle">size · is_lfs=False · Git SHA</text>
         </g>
 
-        <g id="node-resume_state" data-node-id="resume_state" data-node-label="断点续传状态库" tabindex="0" role="button" aria-label="聚焦断点续传状态库，JSON / SQLite WAL, 远端仓库与断点状态 › 2. 预检与快照写入" aria-pressed="false" data-node-kind="database" data-node-sublabel="JSON / SQLite WAL" data-node-context="远端仓库与断点状态 › 2. 预检与快照写入">
-          <title>断点续传状态库 · JSON / SQLite WAL · 远端仓库与断点状态 › 2. 预检与快照写入</title>
-          <rect x="512.8" y="346" width="92" height="52" rx="8" class="c-mask"/>
-          <rect x="512.8" y="346" width="92" height="52" rx="8" class="c-database" data-animate="node" style="--step:12" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(518.8 352) scale(0.6875)">
+        <g id="node-resume_state" data-node-id="resume_state" data-node-label="断点状态与摘要缓存" tabindex="0" role="button" aria-label="聚焦断点状态与摘要缓存，SQLite WAL · 本地摘要缓存, 远端仓库与断点状态 › 2. 预检与快照流控写入" aria-pressed="false" data-node-kind="database" data-node-sublabel="SQLite WAL · 本地摘要缓存" data-node-context="远端仓库与断点状态 › 2. 预检与快照流控写入">
+          <title>断点状态与摘要缓存 · SQLite WAL · 本地摘要缓存 · 远端仓库与断点状态 › 2. 预检与快照流控写入</title>
+          <rect x="562.8" y="346" width="120" height="52" rx="8" class="c-mask"/>
+          <rect x="562.8" y="346" width="120" height="52" rx="8" class="c-database" data-animate="node" style="--step:12" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(568.8 352) scale(0.6875)">
             <ellipse cx="8" cy="4" rx="5" ry="2"/>
             <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="558.8" y="379" class="t-primary" font-size="10" font-weight="600" text-anchor="middle">断点续传状态库</text>
-          <text data-detail="context" x="558.8" y="393.6" class="t-muted" font-size="8" text-anchor="middle">JSON / SQLite WAL</text>
+          <text data-node-label="" data-detail-anchor="" x="622.8" y="379.4" class="t-primary" font-size="10.3" font-weight="600" text-anchor="middle">断点状态与摘要缓存</text>
+          <text data-detail="context" x="622.8" y="393.4" class="t-muted" font-size="7.4" text-anchor="middle">SQLite WAL · 本地摘要缓存</text>
         </g>
 
-        <g id="node-remote_repo" data-node-id="remote_repo" data-node-label="AI Studio 远端仓库" tabindex="0" role="button" aria-label="聚焦AI Studio 远端仓库，真实 Blob · 幂等 SHA 恢复, 远端仓库与断点状态 › 3. 强校验与复现" aria-pressed="false" data-node-kind="cloud" data-node-sublabel="真实 Blob · 幂等 SHA 恢复" data-node-context="远端仓库与断点状态 › 3. 强校验与复现">
-          <title>AI Studio 远端仓库 · 真实 Blob · 幂等 SHA 恢复 · 远端仓库与断点状态 › 3. 强校验与复现</title>
-          <rect x="652.8" y="346" width="120" height="52" rx="8" class="c-mask"/>
-          <rect x="652.8" y="346" width="120" height="52" rx="8" class="c-cloud" data-animate="node" style="--step:4" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="cloud" class="semantic-sigil s-cloud" transform="translate(658.8 352) scale(0.6875)">
+        <g id="node-remote_repo" data-node-id="remote_repo" data-node-label="AI Studio 远端仓库" tabindex="0" role="button" aria-label="聚焦AI Studio 远端仓库，真实 Blob · 幂等 SHA 恢复, 远端仓库与断点状态 › 3. 强校验与复现固化" aria-pressed="false" data-node-kind="cloud" data-node-sublabel="真实 Blob · 幂等 SHA 恢复" data-node-context="远端仓库与断点状态 › 3. 强校验与复现固化">
+          <title>AI Studio 远端仓库 · 真实 Blob · 幂等 SHA 恢复 · 远端仓库与断点状态 › 3. 强校验与复现固化</title>
+          <rect x="730.8" y="346" width="120" height="52" rx="8" class="c-mask"/>
+          <rect x="730.8" y="346" width="120" height="52" rx="8" class="c-cloud" data-animate="node" style="--step:4" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="cloud" class="semantic-sigil s-cloud" transform="translate(736.8 352) scale(0.6875)">
             <path d="M4.3 12.5h7.3a2.4 2.4 0 0 0 .2-4.8 4 4 0 0 0-7.5-1.3A3.1 3.1 0 0 0 4.3 12.5Z"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="712.8" y="379.4" class="t-primary" font-size="10.3" font-weight="600" text-anchor="middle">AI Studio 远端仓库</text>
-          <text data-detail="context" x="712.8" y="393.4" class="t-muted" font-size="7.4" text-anchor="middle">真实 Blob · 幂等 SHA 恢复</text>
+          <text data-node-label="" data-detail-anchor="" x="790.8" y="379.4" class="t-primary" font-size="10.3" font-weight="600" text-anchor="middle">AI Studio 远端仓库</text>
+          <text data-detail="context" x="790.8" y="393.4" class="t-muted" font-size="7.4" text-anchor="middle">真实 Blob · 幂等 SHA 恢复</text>
         </g>
 
-        <g id="node-gate_block" data-node-id="gate_block" data-node-label="预检 / 漂移中止" tabindex="0" role="button" aria-label="聚焦预检 / 漂移中止，Exit 10 / 30 / 40, 拦截与回滚门禁 › 2. 预检与快照写入" aria-pressed="false" data-node-kind="security" data-node-sublabel="Exit 10 / 30 / 40" data-node-tag="零远端脏写" data-node-context="拦截与回滚门禁 › 2. 预检与快照写入">
-          <title>预检 / 漂移中止 · Exit 10 / 30 / 40 · 拦截与回滚门禁 › 2. 预检与快照写入 · 零远端脏写</title>
-          <rect x="342.4" y="464" width="96" height="68" rx="8" class="c-mask"/>
-          <rect x="342.4" y="464" width="96" height="68" rx="8" class="c-security" data-animate="node" style="--step:12" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(348.4 470) scale(0.6875)">
+        <g id="node-gate_block" data-node-id="gate_block" data-node-label="预检 / 漂移中止" tabindex="0" role="button" aria-label="聚焦预检 / 漂移中止，Exit 10 / 30 / 40, 拦截与回滚门禁 › 2. 预检与快照流控写入" aria-pressed="false" data-node-kind="security" data-node-sublabel="Exit 10 / 30 / 40" data-node-tag="零远端脏写" data-node-context="拦截与回滚门禁 › 2. 预检与快照流控写入">
+          <title>预检 / 漂移中止 · Exit 10 / 30 / 40 · 拦截与回滚门禁 › 2. 预检与快照流控写入 · 零远端脏写</title>
+          <rect x="392.4" y="464" width="96" height="68" rx="8" class="c-mask"/>
+          <rect x="392.4" y="464" width="96" height="68" rx="8" class="c-security" data-animate="node" style="--step:12" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(398.4 470) scale(0.6875)">
             <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
             <path d="m5.8 8 1.5 1.5 3-3"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="390.4" y="496.7" class="t-primary" font-size="9.7" font-weight="600" text-anchor="middle">预检 / 漂移中止</text>
-          <text data-detail="context" x="390.4" y="511.3" class="t-muted" font-size="8" text-anchor="middle">Exit 10 / 30 / 40</text>
-        <text data-detail="fine" x="390.4" y="524.1" class="t-security" font-size="7" text-anchor="middle">零远端脏写</text>
+          <text data-node-label="" data-detail-anchor="" x="440.4" y="496.7" class="t-primary" font-size="9.7" font-weight="600" text-anchor="middle">预检 / 漂移中止</text>
+          <text data-detail="context" x="440.4" y="511.3" class="t-muted" font-size="8" text-anchor="middle">Exit 10 / 30 / 40</text>
+        <text data-detail="fine" x="440.4" y="524.1" class="t-security" font-size="7" text-anchor="middle">零远端脏写</text>
         </g>
 
-        <g id="node-verify_evict" data-node-id="verify_evict" data-node-label="校验失败驱逐" tabindex="0" role="button" aria-label="聚焦校验失败驱逐，Exit 20 · 移出完成态, 拦截与回滚门禁 › 3. 强校验与复现" aria-pressed="false" data-node-kind="security" data-node-sublabel="Exit 20 · 移出完成态" data-node-context="拦截与回滚门禁 › 3. 强校验与复现">
-          <title>校验失败驱逐 · Exit 20 · 移出完成态 · 拦截与回滚门禁 › 3. 强校验与复现</title>
-          <rect x="786.8" y="472" width="92" height="52" rx="8" class="c-mask"/>
-          <rect x="786.8" y="472" width="92" height="52" rx="8" class="c-security" data-animate="node" style="--step:12" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(792.8 478) scale(0.6875)">
+        <g id="node-verify_evict" data-node-id="verify_evict" data-node-label="校验失败驱逐" tabindex="0" role="button" aria-label="聚焦校验失败驱逐，Exit 20 · 移出完成态, 拦截与回滚门禁 › 3. 强校验与复现固化" aria-pressed="false" data-node-kind="security" data-node-sublabel="Exit 20 · 移出完成态" data-node-context="拦截与回滚门禁 › 3. 强校验与复现固化">
+          <title>校验失败驱逐 · Exit 20 · 移出完成态 · 拦截与回滚门禁 › 3. 强校验与复现固化</title>
+          <rect x="864.8" y="472" width="92" height="52" rx="8" class="c-mask"/>
+          <rect x="864.8" y="472" width="92" height="52" rx="8" class="c-security" data-animate="node" style="--step:12" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(870.8 478) scale(0.6875)">
             <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
             <path d="m5.8 8 1.5 1.5 3-3"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="832.8" y="506.2" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">校验失败驱逐</text>
-          <text data-detail="context" x="832.8" y="519.9" class="t-muted" font-size="7" text-anchor="middle">Exit 20 · 移出完成态</text>
+          <text data-node-label="" data-detail-anchor="" x="910.8" y="506.2" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">校验失败驱逐</text>
+          <text data-detail="context" x="910.8" y="519.9" class="t-muted" font-size="7" text-anchor="middle">Exit 20 · 移出完成态</text>
         </g>
 
         <!-- Edge labels -->
-        <g data-detail="context" data-edge-from="dataset_dir" data-edge-to="prep_audit" data-edge-label="本地扫描" data-edge-key="0" data-edge-id="e1">
-          <rect x="144" y="100" width="48.4" height="14" rx="3" class="c-mask"/>
-          <text x="168.2" y="110" class="t-muted" font-size="8" text-anchor="middle">本地扫描</text>
+        <g data-detail="context" data-edge-from="dataset_dir" data-edge-to="prep_audit" data-edge-label="流式扫描" data-edge-key="0" data-edge-id="e1">
+          <rect x="188" y="100" width="48.4" height="14" rx="3" class="c-mask"/>
+          <text x="212.2" y="110" class="t-muted" font-size="8" text-anchor="middle">流式扫描</text>
         </g>
         <g data-detail="context" data-edge-from="verify_evict" data-edge-to="resume_state" data-edge-label="驱逐失败项" data-edge-key="1" data-edge-id="e10">
-          <rect x="643.8" y="478" width="58" height="14" rx="3" class="c-mask"/>
-          <text x="672.8" y="488" class="t-edge-dashed" font-size="8" text-anchor="middle">驱逐失败项</text>
+          <rect x="714.8" y="478" width="58" height="14" rx="3" class="c-mask"/>
+          <text x="743.8" y="488" class="t-edge-dashed" font-size="8" text-anchor="middle">驱逐失败项</text>
         </g>
         <g data-detail="context" data-edge-from="post_verify" data-edge-to="receipt_lock" data-edge-label="快照绑定哈希" data-edge-key="2" data-edge-id="e11">
-          <rect x="799" y="190" width="67.6" height="14" rx="3" class="c-mask"/>
-          <text x="832.8" y="200" class="t-edge-emphasis" font-size="8" text-anchor="middle">快照绑定哈希</text>
+          <rect x="877" y="190" width="67.6" height="14" rx="3" class="c-mask"/>
+          <text x="910.8" y="200" class="t-edge-emphasis" font-size="8" text-anchor="middle">快照绑定哈希</text>
         </g>
         <g data-detail="context" data-edge-from="prep_audit" data-edge-to="preflight" data-edge-label="进入写入门禁" data-edge-key="3" data-edge-id="e2">
-          <rect x="236.59999999999997" y="190" width="67.6" height="14" rx="3" class="c-mask"/>
-          <text x="270.4" y="200" class="t-edge-emphasis" font-size="8" text-anchor="middle">进入写入门禁</text>
+          <rect x="286.59999999999997" y="190" width="67.6" height="14" rx="3" class="c-mask"/>
+          <text x="320.4" y="200" class="t-edge-emphasis" font-size="8" text-anchor="middle">进入写入门禁</text>
         </g>
         <g data-detail="context" data-edge-from="preflight" data-edge-to="gate_block" data-edge-label="LFS / 冲突拦截" data-edge-key="4" data-edge-id="e3">
-          <rect x="351.79999999999995" y="362" width="77.2" height="14" rx="3" class="c-mask"/>
-          <text x="390.4" y="372" class="t-edge-security" font-size="8" text-anchor="middle">LFS / 冲突拦截</text>
+          <rect x="401.79999999999995" y="362" width="77.2" height="14" rx="3" class="c-mask"/>
+          <text x="440.4" y="372" class="t-edge-security" font-size="8" text-anchor="middle">LFS / 冲突拦截</text>
         </g>
         <g data-detail="context" data-edge-from="preflight" data-edge-to="snapshot_tx" data-edge-label="预检通过" data-edge-key="5" data-edge-id="e4">
-          <rect x="458.4" y="226" width="48.4" height="14" rx="3" class="c-mask"/>
-          <text x="482.59999999999997" y="236" class="t-edge-emphasis" font-size="8" text-anchor="middle">预检通过</text>
+          <rect x="508.3999999999999" y="226" width="48.4" height="14" rx="3" class="c-mask"/>
+          <text x="532.5999999999999" y="236" class="t-edge-emphasis" font-size="8" text-anchor="middle">预检通过</text>
         </g>
         <g data-detail="context" data-edge-from="snapshot_tx" data-edge-to="gate_block" data-edge-label="源文件漂移" data-edge-key="6" data-edge-id="e5">
-          <rect x="445.59999999999997" y="383" width="58" height="14" rx="3" class="c-mask"/>
-          <text x="474.59999999999997" y="393" class="t-edge-security" font-size="8" text-anchor="middle">源文件漂移</text>
+          <rect x="487" y="478" width="58" height="14" rx="3" class="c-mask"/>
+          <text x="516" y="488" class="t-edge-security" font-size="8" text-anchor="middle">源文件漂移</text>
         </g>
         <g data-detail="context" data-edge-from="resume_state" data-edge-to="snapshot_tx" data-edge-label="核验远端跳过" data-edge-key="7" data-edge-id="e6">
-          <rect x="525" y="299" width="67.6" height="14" rx="3" class="c-mask"/>
-          <text x="558.8" y="309" class="t-edge-dashed" font-size="8" text-anchor="middle">核验远端跳过</text>
+          <rect x="589" y="299" width="67.6" height="14" rx="3" class="c-mask"/>
+          <text x="622.8" y="309" class="t-edge-dashed" font-size="8" text-anchor="middle">核验远端跳过</text>
         </g>
-        <g data-detail="context" data-edge-from="snapshot_tx" data-edge-to="remote_repo" data-edge-label="并发写入" data-edge-key="8" data-edge-id="e7">
-          <rect x="593.5999999999999" y="320" width="48.4" height="14" rx="3" class="c-mask"/>
-          <text x="617.8" y="330" class="t-edge-emphasis" font-size="8" text-anchor="middle">并发写入</text>
+        <g data-detail="context" data-edge-from="snapshot_tx" data-edge-to="remote_repo" data-edge-label="AIMD 并发写入" data-edge-key="8" data-edge-id="e7">
+          <rect x="658.5999999999999" y="320" width="72.4" height="14" rx="3" class="c-mask"/>
+          <text x="694.8" y="330" class="t-edge-emphasis" font-size="8" text-anchor="middle">AIMD 并发写入</text>
         </g>
         <g data-detail="context" data-edge-from="remote_repo" data-edge-to="post_verify" data-edge-label="回读核验" data-edge-key="9" data-edge-id="e8">
-          <rect x="688.5999999999999" y="299" width="48.4" height="14" rx="3" class="c-mask"/>
-          <text x="712.8" y="309" class="t-muted" font-size="8" text-anchor="middle">回读核验</text>
+          <rect x="766.5999999999999" y="299" width="48.4" height="14" rx="3" class="c-mask"/>
+          <text x="790.8" y="309" class="t-muted" font-size="8" text-anchor="middle">回读核验</text>
         </g>
         <g data-detail="context" data-edge-from="post_verify" data-edge-to="verify_evict" data-edge-label="SHA / LFS 不符" data-edge-key="10" data-edge-id="e9">
-          <rect x="791.3" y="268" width="77.2" height="14" rx="3" class="c-mask"/>
-          <text x="829.9" y="278" class="t-edge-security" font-size="8" text-anchor="middle">SHA / LFS 不符</text>
+          <rect x="869.3" y="268" width="77.2" height="14" rx="3" class="c-mask"/>
+          <text x="907.9" y="278" class="t-edge-security" font-size="8" text-anchor="middle">SHA / LFS 不符</text>
         </g>
 
         <!-- Legend -->
         <g data-legend="" data-legend-bridge="">
           <text x="20" y="560" class="t-primary" font-size="12" font-weight="650">图例</text>
-          <g data-legend-semantic-kind="backend" data-legend-kind="backend" data-legend-label="本地质检与清洗" data-legend-x="20" data-legend-baseline="580" data-legend-width="109">
+          <g data-legend-semantic-kind="backend" data-legend-kind="backend" data-legend-label="本地质检与防投毒" data-legend-x="20" data-legend-baseline="580" data-legend-width="118">
             <rect x="20" y="572" width="14" height="9" rx="2" class="c-backend" stroke-width="1"/>
-            <text x="42" y="580" class="t-muted" font-size="7.5" font-weight="500">本地质检与清洗</text>
+            <text x="42" y="580" class="t-muted" font-size="7.5" font-weight="500">本地质检与防投毒</text>
           </g>
-          <g data-legend-semantic-kind="security" data-legend-kind="security" data-legend-label="安全门禁与强校验" data-legend-x="136" data-legend-baseline="580" data-legend-width="118">
-            <rect x="136" y="572" width="14" height="9" rx="2" class="c-security" stroke-width="1"/>
-            <text x="158" y="580" class="t-muted" font-size="7.5" font-weight="500">安全门禁与强校验</text>
+          <g data-legend-semantic-kind="security" data-legend-kind="security" data-legend-label="安全门禁与强校验" data-legend-x="145" data-legend-baseline="580" data-legend-width="118">
+            <rect x="145" y="572" width="14" height="9" rx="2" class="c-security" stroke-width="1"/>
+            <text x="167" y="580" class="t-muted" font-size="7.5" font-weight="500">安全门禁与强校验</text>
           </g>
-          <g data-legend-semantic-kind="messagebus" data-legend-kind="messagebus" data-legend-label="快照绑定与传输" data-legend-x="261" data-legend-baseline="580" data-legend-width="109">
-            <rect x="261" y="572" width="14" height="9" rx="2" class="c-messagebus" stroke-width="1"/>
-            <text x="283" y="580" class="t-muted" font-size="7.5" font-weight="500">快照绑定与传输</text>
+          <g data-legend-semantic-kind="messagebus" data-legend-kind="messagebus" data-legend-label="快照绑定与流控传输" data-legend-x="270" data-legend-baseline="580" data-legend-width="127">
+            <rect x="270" y="572" width="14" height="9" rx="2" class="c-messagebus" stroke-width="1"/>
+            <text x="292" y="580" class="t-muted" font-size="7.5" font-weight="500">快照绑定与流控传输</text>
           </g>
-          <g data-legend-semantic-kind="database" data-legend-kind="database" data-legend-label="断点状态与锁产物" data-legend-x="377" data-legend-baseline="580" data-legend-width="118">
-            <rect x="377" y="572" width="14" height="9" rx="2" class="c-database" stroke-width="1"/>
-            <text x="399" y="580" class="t-muted" font-size="7.5" font-weight="500">断点状态与锁产物</text>
+          <g data-legend-semantic-kind="database" data-legend-kind="database" data-legend-label="断点状态与锁产物" data-legend-x="404" data-legend-baseline="580" data-legend-width="118">
+            <rect x="404" y="572" width="14" height="9" rx="2" class="c-database" stroke-width="1"/>
+            <text x="426" y="580" class="t-muted" font-size="7.5" font-weight="500">断点状态与锁产物</text>
           </g>
-          <g data-legend-semantic-kind="cloud" data-legend-kind="cloud" data-legend-label="AI Studio 远端" data-legend-x="502" data-legend-baseline="580" data-legend-width="109">
-            <rect x="502" y="572" width="14" height="9" rx="2" class="c-cloud" stroke-width="1"/>
-            <text x="524" y="580" class="t-muted" font-size="7.5" font-weight="500">AI Studio 远端</text>
+          <g data-legend-semantic-kind="cloud" data-legend-kind="cloud" data-legend-label="AI Studio 远端" data-legend-x="529" data-legend-baseline="580" data-legend-width="109">
+            <rect x="529" y="572" width="14" height="9" rx="2" class="c-cloud" stroke-width="1"/>
+            <text x="551" y="580" class="t-muted" font-size="7.5" font-weight="500">AI Studio 远端</text>
           </g>
-          <g data-legend-semantic-kind="external" data-legend-kind="external" data-legend-label="输入数据源" data-legend-x="618" data-legend-baseline="580" data-legend-width="90">
-            <rect x="618" y="572" width="14" height="9" rx="2" class="c-external" stroke-width="1"/>
-            <text x="640" y="580" class="t-muted" font-size="7.5" font-weight="500">输入数据源</text>
+          <g data-legend-semantic-kind="external" data-legend-kind="external" data-legend-label="输入数据源" data-legend-x="645" data-legend-baseline="580" data-legend-width="90">
+            <rect x="645" y="572" width="14" height="9" rx="2" class="c-external" stroke-width="1"/>
+            <text x="667" y="580" class="t-muted" font-size="7.5" font-weight="500">输入数据源</text>
           </g>
         </g>
       <metadata id="archify-software-notices">NOTICE

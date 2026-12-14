@@ -221,14 +221,14 @@ aistudio-guard completion bash   # 也支持 zsh / powershell
 
 | 分层 | 核心模块（`src/aistudio_dataset_guard/`） | 职责边界 |
 | :--- | :--- | :--- |
-| **CLI & SDK 入口** | `cli.py`, `sdk.py`, `engine.py`, `formatting.py`, `reporters.py`, `models.py` | 22 个子命令、`GuardClient` 编程接口、CLI 与 SDK 共用的统一快照绑定上传/同步执行引擎、单文档 `--json` 契约与 Token 脱敏 |
+| **CLI & SDK 入口** | `cli.py`, `_cli_*.py`, `sdk.py`, `engine.py`, `ci_comment.py`, `formatting.py`, `reporters.py`, `models.py` | 薄入口 `cli.py` + 5 个内部命令子模块（22 个子命令）、`GuardClient` 编程接口、统一快照绑定上传/同步执行引擎、GitHub Action PR 评论渲染器、单文档 `--json` 契约与 Token 脱敏 |
 | **离线准备与审计** | `pipeline.py`, `security.py`, `inspector.py`, `validators.py`, `leakage.py`, `quality.py`, `archives.py`, `regression.py`, `parquet_io.py`, `sanitizer.py`, `transform.py`, `profiler.py`, `sarif.py`, `ignore.py` | 0–100 就绪度评分、跨切分精确/SimHash 近似泄露与评测集污染检测、BiDi/零宽隐形投毒拦截与语料退化探针、`.jsonl.gz`/WebDataset 流式体检与清洗闭环、SFT/DPO/Tools Schema 与多模态校验、基线回归门禁、可选 Parquet 流式处理与 HTML/SARIF 报告 |
 | **写前安全守卫** | `lfs.py`, `snapshot.py`, `manifest.py`, `cleanup.py` | 本地/远端 LFS 拦截、TOCTOU 源文件身份绑定、SHA-256 两阶段授权 Manifest |
 | **校验与复现引擎** | `verifier.py`, `receipt.py`, `lifecycle.py` | 上传后严格 Git blob SHA 核验、快照绑定回执、长连接 SQLite WAL 状态库与 5 字段本地摘要缓存、原子 `pull` 与 `diff` |
 | **弹性传输层** | `client.py`, `config.py`, `paths.py`, `exceptions.py` | HTTP 连接池、远端目录树 $O(D)$ 批量索引、AIMD 自适应并发与在途字节流控、共享 `_RateLimitGate` 429 门控、幂等 SHA-1 写入恢复与确定性退出码 |
 
 > [!TIP]
-> **v1.6.0 亮点**：零依赖 64-bit SimHash + LSH 近似泄露检测（`--near-leakage`）、本地评测集污染拦截（`--benchmark`）与超阈值临时 SQLite 内存封顶；BiDi Trojan Source / 零宽字符隐形投毒拦截与原子清理；流式语料质量退化探针（`--check-quality`：超长 OOM、空回答、拒答漂移、DPO 长度偏置、提示词坍塌）；以及 `convert`/`sample`/`filter`/`split`/`fix` 全链路 `.jsonl.gz` 读写闭环，叠加官方 GitHub Marketplace Action 一键接入（详见 [docs/github-action.md](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/docs/github-action.md)）。
+> **v1.6.1 冻结版亮点**：在 `v1.6.0` 的零依赖 64-bit SimHash + LSH 近似泄露与评测集污染检测（`--near-leakage` / `--benchmark`）、BiDi/零宽隐形投毒拦截与流式质量探针（`--check-quality`）、全链路 `.jsonl.gz` 清洗闭环基础上，完成 `cli.py` 模块化拆分、全部 GitHub Actions / Marketplace Action 升级至 Node 24（零弃用告警）与端到端自检、CI 88%+ 覆盖率门禁，并刷新亮/暗双主题系统架构与受保护发布流程图（详见 [docs/github-action.md](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/docs/github-action.md)）。
 
 完整模块契约与 `--json` Schema 请参阅 [docs/architecture.md](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/docs/architecture.md)。
 
@@ -265,7 +265,7 @@ ignore = ["*.tmp", ".DS_Store", "__pycache__/"]
 ```yaml
 repos:
   - repo: https://github.com/YOIMIYA66/aistudio-dataset-guard
-    rev: v1.6.0
+    rev: v1.6.1
     hooks:
       - id: aistudio-guard-check
 ```
