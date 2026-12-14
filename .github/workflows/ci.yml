@@ -12,7 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        python-version: ["3.9", "3.11", "3.12"]
+        python-version: ["3.9", "3.11", "3.12", "3.13"]
         exclude:
           # ubuntu-latest no longer ships a Python 3.9 build for setup-python.
           - os: ubuntu-latest
@@ -38,6 +38,80 @@ jobs:
 
       - name: Run offline test suite
         run: python -m pytest
+
+  parquet-extra:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dev + optional parquet extra
+        run: python -m pip install -e ".[dev,parquet]"
+
+      - name: Type check with mypy (with pyarrow installed)
+        run: python -m mypy
+
+      - name: Run Parquet & integration test suites
+        run: python -m pytest tests/test_wave24_v140_parquet_extra.py tests/test_wave27_v140_cli_sdk_integration.py
+
+  action-dogfood:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare fixture dataset
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+
+          base = Path("/tmp/action-dogfood-base")
+          curr = Path("/tmp/action-dogfood-curr")
+          (base / "images").mkdir(parents=True, exist_ok=True)
+          (curr / "images").mkdir(parents=True, exist_ok=True)
+
+          png_stub = b"\x89PNG\r\n\x1a\n" + b"\x00" * 24
+          (base / "images" / "sample.png").write_bytes(png_stub)
+          (curr / "images" / "sample.png").write_bytes(png_stub)
+
+          r1 = '{"messages":[{"role":"user","content":[{"type":"text","text":"describe this image"},{"type":"image_url","image_url":{"url":"images/sample.png"}}]},{"role":"assistant","content":"A verified PNG fixture."}]}\n'
+          r2 = '{"messages":[{"role":"user","content":"summarize the dataset quality checks"},{"role":"assistant","content":"Schema, media integrity, and secret scanning."}]}\n'
+          (base / "train.jsonl").write_bytes(r1.encode("utf-8"))
+          (curr / "train.jsonl").write_bytes((r1 + r2).encode("utf-8"))
+          PY
+
+      - name: Run composite GitHub Action from local checkout
+        id: guard
+        uses: ./
+        with:
+          path: /tmp/action-dogfood-curr
+          baseline: /tmp/action-dogfood-base
+          min-score: "95"
+          schema: openai-chat
+          check-media: "true"
+          package-version: "."
+          upload-sarif: "false"
+          comment-pr: "false"
+          sarif-file: /tmp/dogfood.sarif
+          html-file: /tmp/dogfood.html
+
+      - name: Verify Action outputs and artifacts
+        env:
+          SCORE: ${{ steps.guard.outputs.score }}
+          GRADE: ${{ steps.guard.outputs.grade }}
+          READY: ${{ steps.guard.outputs.ready }}
+          SARIF_FILE: ${{ steps.guard.outputs.sarif-file }}
+          HTML_FILE: ${{ steps.guard.outputs.html-file }}
+          SUMMARY_FILE: ${{ steps.guard.outputs.summary-file }}
+        run: |
+          set -euo pipefail
+          echo "score=${SCORE} grade=${GRADE} ready=${READY}"
+          test "${READY}" = "true"
+          test "${SCORE}" -ge 95
+          test -s "${SARIF_FILE}"
+          test -s "${HTML_FILE}"
+          test -s "${SUMMARY_FILE}"
+          grep -q "Dataset Diff" "${SUMMARY_FILE}"
 
   wheel-smoke-test:
     runs-on: ubuntu-latest

@@ -264,6 +264,9 @@ def _upload_staged(
         finally:
             gate.unregister_throttle_listener(controller.on_throttle)
         controller_stats = controller.stats()
+        if len(uploaded_pairs) > 1:
+            order = {repo_path: idx for idx, (_lp, repo_path) in enumerate(files)}
+            uploaded_pairs.sort(key=lambda item: order.get(item[1], len(order)))
     else:
         for index, (local_path, repo_path) in enumerate(files, start=1):
             data = _take_data(local_path, repo_path)

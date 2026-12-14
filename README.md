@@ -9,6 +9,7 @@
 上传前预检 · 0–100 数据就绪度审计 · 密钥/PII 隐私扫描 · Git LFS 防护 · 增量同步与断点续传 · 加密锁文件
 
 [![PyPI](https://img.shields.io/pypi/v/aistudio-dataset-guard?style=flat-square&color=0969da&label=PyPI)](https://pypi.org/project/aistudio-dataset-guard/)
+[![GitHub Marketplace](https://img.shields.io/badge/GitHub%20Marketplace-AI%20Studio%20Dataset%20Guard-2563eb?style=flat-square&logo=githubactions&logoColor=white)](https://github.com/marketplace/actions/ai-studio-dataset-guard)
 [![Python](https://img.shields.io/pypi/pyversions/aistudio-dataset-guard?style=flat-square&color=3776ab&label=Python)](https://pypi.org/project/aistudio-dataset-guard/)
 [![CI](https://img.shields.io/github/actions/workflow/status/YOIMIYA66/aistudio-dataset-guard/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/YOIMIYA66/aistudio-dataset-guard/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT-2ea44f?style=flat-square)](https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/LICENSE)

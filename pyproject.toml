@@ -63,6 +63,7 @@ aistudio-guard = "aistudio_dataset_guard.cli:main"
 [project.urls]
 Homepage = "https://github.com/YOIMIYA66/aistudio-dataset-guard"
 Repository = "https://github.com/YOIMIYA66/aistudio-dataset-guard"
+Marketplace = "https://github.com/marketplace/actions/ai-studio-dataset-guard"
 Issues = "https://github.com/YOIMIYA66/aistudio-dataset-guard/issues"
 Changelog = "https://github.com/YOIMIYA66/aistudio-dataset-guard/blob/main/CHANGELOG.md"
 
