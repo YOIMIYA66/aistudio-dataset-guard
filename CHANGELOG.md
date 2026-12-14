@@ -2,6 +2,20 @@
 
 > 本仓库所有版本更新日志与 GitHub Release 说明统一使用**简体中文**编写，并由 `.github/workflows/publish.yml` 与 CI 测试强制校验。
 
+## 1.6.5
+
+稳定维护封箱版本：修复 `sync --apply` 未继承项目配置 `verify = true`、增强锁文件异常记录（重复路径、`fileCount` 不一致及畸形元数据）拦截，并将本地工具配置文件 `.aistudio-guard.toml` 加入 `init` 默认忽略模板。本版本将 `main`、PyPI、GitHub Release 与浮动标签 `v1` 完全对齐，正式进入被动维护期。
+
+### 修复
+
+- 修复 `sync --apply` 未继承 `.aistudio-guard.toml` 中 `verify = true` 配置的问题：`--verify` 默认改为 `None` 并与 `upload` 共享配置继承逻辑，确保开启默认自动校验时增量同步同样执行远端完整性验证，同时保留 `--verify` / `--no-verify` 显式覆盖（PR #30）。
+- 增强 `receipt.py` 锁文件解析与校验（覆盖 `load_receipt()`、`verify_against_lock()` 与 `verify_remote_against_lock()`）：严格拒绝重复文件路径（含 `./` 与反斜杠归一化等价路径）、`fileCount` 数量不一致或非法类型、`schemaVersion` 布尔/无效值及畸形条目，统一抛出 `ManifestAuthError`（退出码 `40`），避免损坏或被篡改的锁文件误判通过（PR #30）。
+
+### 变更
+
+- 在 `init` 生成的默认 `.guardignore` 模板中加入 `.aistudio-guard.toml`，避免新项目默认将本地工具配置文件误上传至远端数据集仓库；已有项目保持不变，无需迁移（PR #30）。
+- 更新 `pre-commit` 与 GitHub Action 示例版本至 `v1.6.5`，无新增功能与运行时依赖（737 项离线测试全绿，覆盖率 92.32%）。
+
 ## 1.6.4
 
 稳定维护封箱版本：补齐外部多模态评测集的独立媒体路径映射与嵌套标注目录回退解析，并同步精修后的中英文 `README` 至 PyPI 包页面。本版本与 `main` 完全对齐，此后项目正式进入被动维护期。

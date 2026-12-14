@@ -192,7 +192,7 @@ ignore = ["*.tmp", ".DS_Store", "__pycache__/"]
 ```yaml
 repos:
   - repo: https://github.com/YOIMIYA66/aistudio-dataset-guard
-    rev: v1.6.4
+    rev: v1.6.5
     hooks:
       - id: aistudio-guard-check
 ```
