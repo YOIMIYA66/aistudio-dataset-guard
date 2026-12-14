@@ -78,7 +78,7 @@ inputs:
     required: false
     default: ${{ github.token }}
   package-version:
-    description: PyPI version to install (e.g. 1.4.0) or "." for the local checkout. Empty installs latest.
+    description: PyPI version to install (e.g. 1.6.1) or "." for the local checkout. Empty installs latest.
     required: false
     default: ''
   python-version:
@@ -114,7 +114,7 @@ runs:
   using: composite
   steps:
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v7
       with:
         python-version: ${{ inputs.python-version }}
 
@@ -264,7 +264,7 @@ runs:
 
     - name: Upload SARIF to Code Scanning
       if: ${{ inputs.upload-sarif == 'true' && steps.sarif.outputs.exists == 'true' }}
-      uses: github/codeql-action/upload-sarif@v3
+      uses: github/codeql-action/upload-sarif@v4
       with:
         sarif_file: ${{ steps.audit.outputs.sarif_file }}
         category: aistudio-dataset-guard
