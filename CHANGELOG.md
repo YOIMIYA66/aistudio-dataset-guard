@@ -2,6 +2,20 @@
 
 > 本仓库所有版本更新日志与 GitHub Release 说明统一使用**简体中文**编写，并由 `.github/workflows/publish.yml` 与 CI 测试强制校验。
 
+## 1.6.6
+
+定位清晰化与锁文件校验加固版本：在保持包名、CLI 与 SDK 完全向后兼容的前提下，升级中英文 `README` 与 PyPI 元数据，明确区分「平台无关的离线数据集体检、隐私/防泄漏审计、SHA-256 锁文件与 GitHub Action」与「飞桨 AI Studio 受保护远端发布引擎」两层能力，并将 `main` 分支已合入的锁文件字段校验加固同步发布至 PyPI。
+
+### 修复
+
+- 加固 `receipt.py` 锁文件元数据校验：`_validate_lock_entries()` 现严格拒绝显式 `"fileCount": null` 及非法 `files[i].size`（`null`、字符串、浮点数、布尔值或负数），统一抛出 `ManifestAuthError`（退出码 `40`）并确保 `--json` 输出结构化 JSON 错误；`verify_against_lock()` 移除 `int()` 强转，消除浮点截断误放行问题（PR #32）。
+- 修正 `1.6.5` 更新日志中误提及的不存在参数 `--no-verify`（PR #32）。
+
+### 变更
+
+- 升级 `README.md`、`README_EN.md` 与 `pyproject.toml`（`description` / `keywords`）项目定位，帮助不限于飞桨 AI Studio 的用户清晰识别本工具可直接离线用于任意本地 / Hugging Face / ModelScope / Kaggle 数据集的检查、脱敏、防泄漏审计、锁文件与 PR 质量门禁。
+- 更新 `pre-commit` 与 GitHub Action 示例版本至 `v1.6.6`，保持零破坏性变更、零新增 CLI 参数与零新增运行时依赖（739 项离线测试全绿，覆盖率 92.33%）。
+
 ## 1.6.5
 
 稳定维护封箱版本：修复 `sync --apply` 未继承项目配置 `verify = true`、增强锁文件异常记录（重复路径、`fileCount` 不一致及畸形元数据）拦截，并将本地工具配置文件 `.aistudio-guard.toml` 加入 `init` 默认忽略模板。本版本将 `main`、PyPI、GitHub Release 与浮动标签 `v1` 完全对齐，正式进入被动维护期。
