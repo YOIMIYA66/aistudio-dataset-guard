@@ -4,7 +4,7 @@
 
 # AI Studio Dataset Guard
 
-**A lightweight, reliable CLI, Python SDK, and GitHub Action for offline AI dataset validation, PII/leakage auditing, and SHA-256 lockfiles — with a built-in guarded publishing engine for Baidu AI Studio.**
+**Offline AI dataset validation, leakage auditing & SHA-256 lockfiles — plus guarded Baidu AI Studio publishing.**
 
 `Platform-Agnostic Offline Checks` · `Guarded AI Studio Publishing` · `CLI` · `Python SDK` · `GitHub Action` · Only `requests` required
 
