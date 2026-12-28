@@ -76,13 +76,17 @@ export AISTUDIO_ACCESS_TOKEN="your_token_here"
 
 ## Quick Start
 
+<p align="center">
+  <img alt="aistudio-guard offline CLI demo: check, stats, audit and SHA-256 lockfile verification" src="https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/demo/cli-demo.gif" width="92%" />
+</p>
+
 > [!NOTE]
 > Replace `Owner/my-dataset` with your repository ID and resolve check errors before uploading. Neither `upload` nor `sync --apply` runs `check --deep` automatically.
 
 ```bash
 # 1. Offline dataset checks, leakage audit & SHA-256 lockfile (works on any local dataset, no token needed)
 aistudio-guard check ./processed --deep --format table
-aistudio-guard audit ./processed --check-leakage --format table
+aistudio-guard audit ./processed --schema openai-chat --check-leakage
 aistudio-guard lock ./processed --output dataset.lock.json
 aistudio-guard lock ./processed --verify dataset.lock.json
 

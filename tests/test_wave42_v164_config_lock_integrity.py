@@ -89,6 +89,58 @@ def test_sync_apply_config_verify_false_respects_explicit_flag(tmp_path: Path) -
     verify_flag.assert_called_once()
 
 
+def test_sync_apply_no_verify_overrides_config_verify_true(tmp_path: Path) -> None:
+    ds = tmp_path / "ds"
+    ds.mkdir()
+    (ds / "train.jsonl").write_bytes(b'{"id": 1}\n')
+    (tmp_path / ".aistudio-guard.toml").write_text("verify = true\n", encoding="utf-8")
+
+    code, write_file, verify_files = _run_sync_apply(ds, ["--no-verify"])
+
+    assert code == 0
+    assert write_file.call_count == 1
+    verify_files.assert_not_called()
+
+
+def test_upload_no_verify_and_verify_override_config(tmp_path: Path) -> None:
+    ds = tmp_path / "ds"
+    ds.mkdir()
+    (ds / "train.jsonl").write_bytes(b'{"id": 1}\n')
+    cfg = tmp_path / ".aistudio-guard.toml"
+    cfg.write_text("verify = true\n", encoding="utf-8")
+
+    with (
+        patch.object(config, "token_from_env", return_value="tok"),
+        patch.object(client, "list_repo_file_entries", return_value=[]),
+        patch.object(client, "get_contents", return_value=None),
+        patch.object(client, "write_file") as write_file,
+        patch.object(inspector, "verify_files", return_value=1) as verify_files,
+        patch.object(lfs, "verify_lfs_rules", return_value=True),
+    ):
+        code_no_verify, _out, _err = _run_cli(
+            ["upload", str(ds), "--repo-id", "Owner/repo", "--no-verify"]
+        )
+    assert code_no_verify == 0
+    assert write_file.call_count == 1
+    verify_files.assert_not_called()
+
+    cfg.write_text("verify = false\n", encoding="utf-8")
+    with (
+        patch.object(config, "token_from_env", return_value="tok"),
+        patch.object(client, "list_repo_file_entries", return_value=[]),
+        patch.object(client, "get_contents", return_value=None),
+        patch.object(client, "write_file") as write_file_2,
+        patch.object(inspector, "verify_files", return_value=1) as verify_files_2,
+        patch.object(lfs, "verify_lfs_rules", return_value=True),
+    ):
+        code_verify, _out2, _err2 = _run_cli(
+            ["upload", str(ds), "--repo-id", "Owner/repo", "--verify"]
+        )
+    assert code_verify == VerificationError.exit_code == 20
+    assert write_file_2.call_count == 1
+    verify_files_2.assert_called_once()
+
+
 def _valid_lock_for_dataset(
     tmp_path: Path, *, data: bytes = b'{"id": 1}\n'
 ) -> tuple[Path, Path, dict[str, Any], dict[str, Any]]:

@@ -1,6 +1,6 @@
 # AI Studio Dataset Guard GitHub Action
 
-Audit training datasets for readiness, leaked secrets and PII directly in CI.
+Audit **any** AI/ML training dataset repository (local, Hugging Face, ModelScope, Kaggle, or Baidu AI Studio) for readiness, leaked secrets, PII, and cross-split data leakage directly in CI — **100% offline, no AI Studio account or token required**.
 The action wraps `aistudio-guard audit` and can publish results three ways:
 
 - **SARIF** → GitHub Code Scanning annotations on the pull request diff.
@@ -10,6 +10,23 @@ The action wraps `aistudio-guard audit` and can publish results three ways:
 <p align="center">
   <img alt="GitHub Action sticky PR comment preview" src="https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/screenshots/pr-sticky-comment.png" width="94%" />
 </p>
+
+## Copy-paste PR gate for any dataset repository (10 lines)
+
+Works out of the box on any Hugging Face, ModelScope, or local ML dataset repo with zero extra tokens — checks JSONL/CSV health, leaked secrets/PII, and `train`/`val`/`test` cross-split leakage on every pull request:
+
+```yaml
+name: Dataset PR Guard
+on: [pull_request]
+permissions: { contents: read, security-events: write, pull-requests: write }
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: YOIMIYA66/aistudio-dataset-guard@v1
+        with: { path: data, check-leakage: 'true', comment-pr: 'true' }
+```
 
 ## Minimal workflow
 
@@ -90,7 +107,7 @@ jobs:
 | `upload-sarif` | `true` | Upload SARIF to GitHub Code Scanning. |
 | `comment-pr` | `false` | Upsert the sticky PR summary comment on `pull_request` events. |
 | `github-token` | `${{ github.token }}` | Token used for PR commenting. |
-| `package-version` | `''` | PyPI version to install (e.g. `1.6.2`), or `.` for the local checkout. Empty installs the latest release. |
+| `package-version` | `''` | PyPI version to install (e.g. `1.6.6`), or `.` for the local checkout. Empty installs the latest release. |
 | `python-version` | `3.12` | Python version for `actions/setup-python`. |
 | `exclude` | `''` | Newline-separated ignore globs, passed as repeated `--exclude` flags. |
 
