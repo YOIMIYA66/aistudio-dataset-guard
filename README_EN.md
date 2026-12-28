@@ -4,9 +4,9 @@
 
 # AI Studio Dataset Guard
 
-**A lightweight, reliable CLI and Python SDK for validating, uploading, synchronizing, and verifying Baidu AI Studio datasets.**
+**A lightweight, reliable CLI, Python SDK, and GitHub Action for offline AI dataset validation, PII/leakage auditing, and SHA-256 lockfiles — with a built-in guarded publishing engine for Baidu AI Studio.**
 
-`CLI` · `Python SDK` · `GitHub Action` · Only `requests` required
+`Platform-Agnostic Offline Checks` · `Guarded AI Studio Publishing` · `CLI` · `Python SDK` · `GitHub Action` · Only `requests` required
 
 <p>
   <a href="https://pypi.org/project/aistudio-dataset-guard/"><img src="https://img.shields.io/pypi/v/aistudio-dataset-guard?style=flat-square&color=0969da&label=PyPI" alt="PyPI" /></a>
@@ -30,14 +30,19 @@
 
 ## Highlights
 
+Although named after Baidu AI Studio, the toolkit is cleanly split into two layers:
+
+- **Universal offline dataset toolkit (platform-agnostic, zero account/token needed)**: Works on any local, Hugging Face, ModelScope, or Kaggle dataset for deep JSONL/CSV/Parquet validation (`check --deep`), PII/secret scanning (`scan`), cross-split & benchmark leakage auditing (`audit`), cryptographic SHA-256 lockfiles (`lock`), preprocessing utilities, and the official PR-auditing GitHub Action.
+- **Guarded Baidu AI Studio publishing engine (built-in remote backend)**: Adds Git LFS pointer blocking, TOCTOU local snapshot binding, SQLite WAL resume state, incremental delta `sync`, and exact Git blob SHA remote `verify`.
+
 Zero runtime dependencies beyond `requests` (Python 3.9–3.13), strictly typed (`mypy --strict`, PEP 561 `py.typed`), and 100% backwards-compatible with the legacy single-script workflow.
 
 | Pillar | What it delivers |
 | :--- | :--- |
-| **Correctness** | Run `check --deep` to validate JSONL/CSV files and detect local LFS pointers; pass `--verify` to confirm uploaded file size, LFS status, and exact Git blob SHA |
-| **Reliability** | TOCTOU local snapshot binding, SQLite WAL resume state, incremental delta sync, and SHA-256 manifest-authorized cleanup |
-| **Performance** | Streaming large-file handling, remote tree-index preflight batching, and concurrent verification / atomic pull |
-| **Simplicity** | Unified CLI, typed Python SDK, and official [GitHub Marketplace Action](https://github.com/marketplace/actions/ai-studio-dataset-guard) |
+| **Correctness** | **Offline (any dataset)**: `check --deep`, `scan`, and `audit` catch corrupt JSONL/CSV/Parquet, LFS pointers, secrets/PII, and split leakage; **AI Studio remote**: `--verify` confirms uploaded byte size, LFS status, and exact Git blob SHA |
+| **Reliability** | **Offline (any dataset)**: dual-hash SHA-256 + Git blob SHA lockfiles and drift checks; **AI Studio remote**: TOCTOU local snapshot binding, SQLite WAL resume state, incremental delta sync, and manifest-authorized cleanup |
+| **Performance** | Streaming large-file handling, local digest caching, remote tree-index preflight batching, and concurrent verification / atomic pull |
+| **Simplicity** | Unified CLI, typed Python SDK, and platform-agnostic [GitHub Marketplace Action](https://github.com/marketplace/actions/ai-studio-dataset-guard) |
 
 <p align="center">
   <picture>
@@ -61,7 +66,7 @@ pip install aistudio-dataset-guard
 pip install "aistudio-dataset-guard[parquet]"   # optional Parquet support
 ```
 
-Installs `aistudio-dataset-guard`, short alias `aistudio-guard`, and `python -m aistudio_dataset_guard`. Set `AISTUDIO_ACCESS_TOKEN` only when talking to remote repositories (local checks and lockfiles work completely offline):
+Installs `aistudio-dataset-guard`, short alias `aistudio-guard`, and `python -m aistudio_dataset_guard`. **All local checks, audits, lockfiles, and the GitHub Action run completely offline with no token required.** Set `AISTUDIO_ACCESS_TOKEN` only when using Baidu AI Studio remote commands (`upload`, `sync`, `verify`, `pull`, `ls`, `clean`, `lock --remote`):
 
 ```bash
 export AISTUDIO_ACCESS_TOKEN="your_token_here"
@@ -75,22 +80,24 @@ export AISTUDIO_ACCESS_TOKEN="your_token_here"
 > Replace `Owner/my-dataset` with your repository ID and resolve check errors before uploading. Neither `upload` nor `sync --apply` runs `check --deep` automatically.
 
 ```bash
-# 1. Initialize project defaults & run read-only preflight checks
-aistudio-guard init ./processed --repo-id Owner/my-dataset
+# 1. Offline dataset checks, leakage audit & SHA-256 lockfile (works on any local dataset, no token needed)
 aistudio-guard check ./processed --deep --format table
+aistudio-guard audit ./processed --check-leakage --format table
+aistudio-guard lock ./processed --output dataset.lock.json
+aistudio-guard lock ./processed --verify dataset.lock.json
 
-# 2. Guarded upload (skip unchanged + SQLite WAL resume + strict SHA verify + receipt)
+# 2. Optional: initialize Baidu AI Studio defaults & run guarded upload
+aistudio-guard init ./processed --repo-id Owner/my-dataset
 aistudio-guard upload ./processed \
   --skip-unchanged --state-file .upload-state.sqlite3 --resume \
   --verify --receipt upload-receipt.json
 
-# 3. Preview and apply an incremental sync plan (ADD / UPDATE / SKIP / REMOTE_ONLY)
+# 3. Preview and apply an incremental AI Studio sync plan (ADD / UPDATE / SKIP / REMOTE_ONLY)
 aistudio-guard sync ./processed --format table
 aistudio-guard sync ./processed --apply --verify
 
-# 4. Standalone remote SHA verify, cryptographic lockfile & concurrent atomic pull
+# 4. Standalone remote SHA verify, remote lockfile drift check & concurrent atomic pull
 aistudio-guard verify ./processed --cache-file .digest-cache.sqlite3
-aistudio-guard lock ./processed --output dataset.lock.json
 aistudio-guard lock --verify dataset.lock.json --remote
 aistudio-guard pull ./local_copy --repo-id Owner/my-dataset --workers 8
 ```
@@ -146,7 +153,7 @@ drifts = guard.verify_remote_lock("dataset.lock.json")
 ```yaml
 repos:
   - repo: https://github.com/YOIMIYA66/aistudio-dataset-guard
-    rev: v1.6.5
+    rev: v1.6.6
     hooks:
       - id: aistudio-guard-check
 ```

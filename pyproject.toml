@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "aistudio-dataset-guard"
-version = "1.6.5"
-description = "Lightweight, reliable CLI and Python SDK for validating, uploading, synchronizing, and verifying Baidu AI Studio datasets."
+version = "1.6.6"
+description = "Lightweight, reliable CLI, Python SDK, and GitHub Action for offline AI dataset validation, PII/leakage auditing, SHA-256 lockfiles, and guarded Baidu AI Studio publishing."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.9"
@@ -13,13 +13,19 @@ authors = [
   { name = "Bingrong Lyu" },
 ]
 keywords = [
-  "aistudio",
-  "baidu",
   "dataset",
+  "dataset-validation",
+  "data-quality",
+  "jsonl",
+  "lockfile",
+  "pii-scanner",
   "git-lfs",
-  "cli",
   "integrity",
   "verification",
+  "github-action",
+  "cli",
+  "aistudio",
+  "baidu",
 ]
 classifiers = [
   "Development Status :: 5 - Production/Stable",

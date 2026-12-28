@@ -4,9 +4,9 @@
 
 # AI Studio Dataset Guard
 
-**一个轻量、可靠、可复现的飞桨 AI Studio 数据集检查、上传、同步与完整性验证工具**
+**轻量、可靠、可复现的 AI 数据集离线体检、隐私/防泄漏审计与 SHA-256 锁文件工具，内置飞桨 AI Studio 受保护发布引擎**
 
-`CLI` · `Python SDK` · `GitHub Action` · 仅依赖 `requests`
+`平台无关离线检查` · `AI Studio 受保护发布` · `CLI` · `Python SDK` · `GitHub Action` · 仅依赖 `requests`
 
 <p>
   <a href="https://pypi.org/project/aistudio-dataset-guard/"><img src="https://img.shields.io/pypi/v/aistudio-dataset-guard?style=flat-square&color=0969da&label=PyPI" alt="PyPI" /></a>
@@ -30,14 +30,17 @@
 
 ## 核心能力
 
-`aistudio-sdk` 解决“怎么把文件传上去”，`aistudio-dataset-guard` 专注解决数据发布中最容易踩坑的四个问题：
+虽然包名源自飞桨 AI Studio，但工具的核心能力清晰分为两层：
+
+- **通用离线数据集工具（平台无关，无需账号与 Token）**：适用于任意本地、Hugging Face、ModelScope、Kaggle 等 AI 数据集的格式深度校验（`check --deep`）、隐私与密钥扫描（`scan`）、跨切分防泄漏与就绪度审计（`audit`）、双哈希锁文件（`lock`）、格式清洗/切分/转换，以及官方 PR 审计 GitHub Action。
+- **飞桨 AI Studio 受保护发布引擎（内置远端后端）**：在 `aistudio-sdk` 之上补齐 Git LFS 指针拦截、TOCTOU 快照上传、SQLite WAL 断点续传、增量同步（`sync`）与精确 Git blob SHA 远端验真（`verify`）。
 
 | 维度 | 核心能力 |
 | :--- | :--- |
-| **正确性** | 上传前用 `check --deep` 检查 JSONL / CSV 格式与本地 LFS 指针；上传时加 `--verify` 核对已写入文件的字节数、LFS 状态和精确 Git blob SHA |
-| **可靠性** | 本地 TOCTOU 快照绑定（防上传中途篡改）、SQLite WAL 断点续传、增量差量同步与 SHA-256 Manifest 授权清理 |
-| **性能** | 大文件流式处理、远端目录树批量预检索引、高并发独立验真与原子拉取 |
-| **易用性** | 核心运行时仅依赖 `requests`（Python 3.9 – 3.13），提供一致的 CLI、`mypy --strict` Python SDK 与官方 GitHub Action |
+| **正确性** | **离线可用**：`check --deep` 检查 JSONL / CSV / Parquet 格式与本地 LFS 指针，`scan` / `audit` 拦截敏感信息与跨切分泄漏；**AI Studio 远端**：上传/同步时加 `--verify` 核对字节数、LFS 状态和精确 Git blob SHA |
+| **可靠性** | **离线可用**：SHA-256 + Git blob SHA 双哈希锁文件与本地防漂移校验；**AI Studio 远端**：本地 TOCTOU 快照绑定、SQLite WAL 断点续传、增量差量同步与 SHA-256 Manifest 授权清理 |
+| **性能** | 大文件流式处理、本地摘要缓存、远端目录树批量预检索引、高并发独立验真与原子拉取 |
+| **易用性** | 核心运行时仅依赖 `requests`（Python 3.9 – 3.13），提供一致的 CLI、`mypy --strict` Python SDK 与平台无关的官方 GitHub Action |
 
 <p align="center">
   <picture>
@@ -63,7 +66,7 @@ pip install aistudio-dataset-guard
 pip install "aistudio-dataset-guard[parquet]"
 ```
 
-安装后同时提供 `aistudio-dataset-guard`、`aistudio-guard`（短别名）与 `python -m aistudio_dataset_guard`。仅访问远端仓库时需要配置 Token（本地检查与锁文件完全离线运行）：
+安装后同时提供 `aistudio-dataset-guard`、`aistudio-guard`（短别名）与 `python -m aistudio_dataset_guard`。**所有本地检查、审计、锁文件与 GitHub Action 均完全离线运行，无需配置 Token**；仅访问飞桨 AI Studio 远端仓库（`upload` / `sync` / `verify` / `pull` / `ls` / `clean` / `lock --remote`）时需要设置：
 
 ```bash
 # Bash / Zsh
@@ -77,22 +80,29 @@ $env:AISTUDIO_ACCESS_TOKEN = "your_token_here"
 
 ## 快速开始
 
-### 1. 初始化配置与本地检查
+### 1. 通用离线体检、审计与锁文件（任意数据集可用，无需 Token）
 
 ```bash
-# 将 Owner/my-dataset 换成已有仓库 ID。init 会在本地生成 .aistudio-guard.toml 与 .guardignore。
-aistudio-guard init ./processed --repo-id Owner/my-dataset
-
-# 预检 LFS 指针、.gitattributes 风险与 JSONL/CSV 格式健康（可选加 --deep）
+# 深度预检 JSONL / CSV / Parquet 格式健康、本地 LFS 指针与 .gitattributes 风险
 aistudio-guard check ./processed --deep --format table
+
+# 一键体检（格式 + 隐私/密钥 + 跨切分防泄漏），支持导出 SARIF / HTML 报告
+aistudio-guard audit ./processed --check-leakage --format table
+
+# 为任意本地数据集生成 SHA-256 锁文件，随时核验目录是否被意外修改或缺失文件
+aistudio-guard lock ./processed --output dataset.lock.json
+aistudio-guard lock ./processed --verify dataset.lock.json
 ```
 
 > [!NOTE]
 > 检查报错时请先修复数据；`upload` 和 `sync --apply` 只执行写前安全预检，**不会**自动执行 `check --deep`。
 
-### 2. 受保护上传与增量同步
+### 2. 飞桨 AI Studio 受保护上传与增量同步（可选远端发布）
 
 ```bash
+# 可选：为 AI Studio 仓库初始化 .aistudio-guard.toml 与 .guardignore（将 Owner/my-dataset 换成已有仓库 ID）
+aistudio-guard init ./processed --repo-id Owner/my-dataset
+
 # 受保护上传：跳过未变更文件 + SQLite WAL 断点续传 + 上传后严格 SHA 校验 + 摘要回执
 aistudio-guard upload ./processed \
   --skip-unchanged --state-file .upload-state.sqlite3 --resume \
@@ -103,7 +113,7 @@ aistudio-guard sync ./processed --format table
 aistudio-guard sync ./processed --apply --verify --receipt sync-receipt.json
 ```
 
-### 3. 完整性校验、锁文件与原子拉取
+### 3. 远端完整性校验、锁文件漂移核验与原子拉取
 
 ```bash
 # 独立核验远端文件字节数、非 LFS 指针正文与精确 Git blob SHA
@@ -192,7 +202,7 @@ ignore = ["*.tmp", ".DS_Store", "__pycache__/"]
 ```yaml
 repos:
   - repo: https://github.com/YOIMIYA66/aistudio-dataset-guard
-    rev: v1.6.5
+    rev: v1.6.6
     hooks:
       - id: aistudio-guard-check
 ```
