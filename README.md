@@ -4,7 +4,7 @@
 
 # AI Studio Dataset Guard
 
-**轻量、可靠、可复现的 AI 数据集离线体检、隐私/防泄漏审计与 SHA-256 锁文件工具，内置飞桨 AI Studio 受保护发布引擎**
+**离线 AI 数据集体检、防泄漏审计与 SHA-256 锁文件工具，内置飞桨 AI Studio 受保护发布引擎**
 
 `平台无关离线检查` · `AI Studio 受保护发布` · `CLI` · `Python SDK` · `GitHub Action` · 仅依赖 `requests`
 
