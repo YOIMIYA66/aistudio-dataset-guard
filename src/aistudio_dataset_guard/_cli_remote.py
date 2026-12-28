@@ -71,7 +71,12 @@ def _cmd_upload(rest: list[str]) -> None:
         help="Optional SQLite (.sqlite3/.db) verifiable digest cache to accelerate repeated uploads",
     )
     parser.add_argument("--resume", action="store_true", help="Resume an interrupted upload using --state-file")
-    parser.add_argument("--verify", action="store_true", default=None)
+    parser.add_argument(
+        "--verify",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Verify uploaded files and .gitattributes after upload (use --no-verify to override config)",
+    )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--remove-lfs-rules", action="store_true")
     parser.add_argument("--confirm-lfs-rule-change", action="store_true")
@@ -223,9 +228,9 @@ def _cmd_sync(rest: list[str]) -> None:
     )
     parser.add_argument(
         "--verify",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         default=None,
-        help="Verify uploaded files and .gitattributes after --apply",
+        help="Verify uploaded files and .gitattributes after --apply (use --no-verify to override config)",
     )
     parser.add_argument("--json", action="store_true", help="Emit one JSON report on stdout")
     args = parser.parse_args(rest)

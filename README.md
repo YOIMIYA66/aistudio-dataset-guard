@@ -82,12 +82,16 @@ $env:AISTUDIO_ACCESS_TOKEN = "your_token_here"
 
 ### 1. 通用离线体检、审计与锁文件（任意数据集可用，无需 Token）
 
+<p align="center">
+  <img alt="aistudio-guard 离线终端演示：check、stats、audit 与 SHA-256 锁文件校验" src="https://raw.githubusercontent.com/YOIMIYA66/aistudio-dataset-guard/main/docs/assets/demo/cli-demo.gif" width="92%" />
+</p>
+
 ```bash
 # 深度预检 JSONL / CSV / Parquet 格式健康、本地 LFS 指针与 .gitattributes 风险
 aistudio-guard check ./processed --deep --format table
 
-# 一键体检（格式 + 隐私/密钥 + 跨切分防泄漏），支持导出 SARIF / HTML 报告
-aistudio-guard audit ./processed --check-leakage --format table
+# 一键体检（SFT Schema + 隐私/密钥 + 跨切分防泄漏），支持导出 SARIF / HTML 报告
+aistudio-guard audit ./processed --schema openai-chat --check-leakage
 
 # 为任意本地数据集生成 SHA-256 锁文件，随时核验目录是否被意外修改或缺失文件
 aistudio-guard lock ./processed --output dataset.lock.json
